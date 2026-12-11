@@ -15,6 +15,7 @@
 #include <cstring>
 #include <numbers>
 #include <vector>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -113,11 +114,11 @@ public:
         const int64_t now = NowMs();
         const float s = sdk::Scale();
         ImGui::SetNextWindowSize(ImVec2(340 * s, 0), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Countdown & Stopwatch##gwr", visible, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::Begin(TR("Countdown & Stopwatch##gwr"), visible, ImGuiWindowFlags_AlwaysAutoResize)) {
             const bool countdown = timer_.GetMode() == Mode::Countdown;
-            if (ui::Chip("Countdown", countdown)) SetMode(Mode::Countdown);
+            if (ui::Chip(TR("Countdown"), countdown)) SetMode(Mode::Countdown);
             ImGui::SameLine(0, 4);
-            if (ui::Chip("Stopwatch", !countdown)) SetMode(Mode::Stopwatch);
+            if (ui::Chip(TR("Stopwatch"), !countdown)) SetMode(Mode::Stopwatch);
 
             const bool finished = timer_.GetState() == State::Finished && now < finished_flash_until_;
             const bool blink_on = (now / 300) % 2 == 0;
@@ -143,11 +144,11 @@ public:
             const float row_w = b * 3 + ImGui::GetStyle().ItemSpacing.x * 2;
             ImGui::SetCursorPosX((ImGui::GetWindowWidth() - row_w) * 0.5f);
             const bool running = timer_.GetState() == State::Running;
-            if (ui::IconButton("##toggle", running ? "pause" : "play", b, running ? "Pause" : "Start", true)) timer_.Toggle(now);
+            if (ui::IconButton("##toggle", running ? "pause" : "play", b, running ? TR("Pause") : TR("Start"), true)) timer_.Toggle(now);
             ImGui::SameLine();
-            if (ui::IconButton("##restart", "refresh", b, "Restart")) timer_.Restart(now);
+            if (ui::IconButton("##restart", "refresh", b, TR("Restart"))) timer_.Restart(now);
             ImGui::SameLine();
-            if (ui::IconButton("##reset", "stop", b, "Reset")) timer_.Reset();
+            if (ui::IconButton("##reset", "stop", b, TR("Reset"))) timer_.Reset();
 
             if (countdown) {
                 ImGui::Spacing();
@@ -173,8 +174,8 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        if (ImGui::Checkbox("Sound (every 30 seconds and at the end)", &settings_.sound)) RequestSave();
-        ImGui::TextDisabled("Runs on your PC only, it does not read anything from the game.");
+        if (ImGui::Checkbox(TR("Sound (every 30 seconds and at the end)"), &settings_.sound)) RequestSave();
+        ImGui::TextDisabled(TR("Runs on your PC only, it does not read anything from the game."));
     }
 
 private:

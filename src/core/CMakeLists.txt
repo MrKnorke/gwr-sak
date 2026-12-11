@@ -21,29 +21,64 @@ add_library(gwr_core SHARED
     src/modules/Travel.cpp
     src/modules/Pcons.cpp
     src/modules/Builds.cpp
+    src/modules/BuildLibrary.cpp
     src/modules/HeroBuilds.cpp
+    src/modules/HeroBoard.cpp
+    src/game/Randomizer.cpp
     src/modules/Hotkeys.cpp
     src/modules/Alcohol.cpp
+    src/modules/ObjectiveTimer.cpp
     src/modules/Latency.cpp
+    src/modules/Distance.cpp
+    src/modules/ServerInfo.cpp
+    src/modules/SkillMonitor.cpp
     src/modules/Vanquish.cpp
     src/modules/Damage.cpp
+    src/modules/PartyStatistics.cpp
     src/modules/DailyQuests.cpp
     src/modules/ChatCommands.cpp
     src/modules/Minimap.cpp
     src/modules/MissionMap.cpp
-    src/modules/WorldMap.cpp
-    src/modules/Trade.cpp
+    src/modules/worldmap/WorldMap.cpp
+    src/modules/worldmap/CollectorCard.cpp
     src/modules/Market.cpp
-    src/modules/AccountInventory.cpp
     src/modules/TextureRecorder.cpp
+    src/modules/DangerRings.cpp
+    src/modules/SkillRangeRings.cpp
+    src/modules/LootBeacons.cpp
+    src/modules/InventoryManager.cpp
+    src/modules/EasyQuest.cpp
+    src/modules/Alerting.cpp
+    src/modules/SocialNetwork.cpp
+    src/modules/CutSkip.cpp
+    src/modules/PartyWindowCompact.cpp
+    src/modules/UiStorage.cpp
+    src/modules/History.cpp
+    src/modules/HallOfMonuments.cpp
+    src/modules/healpad/Healpad.cpp
+    src/modules/healpad/KeySender.cpp
+    src/modules/healpad/Party.cpp
+    src/modules/dungeonfinder/DungeonPanel.cpp
+    src/modules/dungeonfinder/Outposts.cpp
     src/game/GameText.cpp
     src/game/GameUtil.cpp
+    src/game/CustomEffects.cpp
     src/game/PartyWindow.cpp
     src/game/BuildLoader.cpp
+    src/game/HeroNicknames.cpp
     src/game/MapGeometry.cpp
-    src/game/WikiCache.cpp)
+    src/game/QuestRoute.cpp
+    src/game/MapFiles.cpp
+    src/game/GwDat.cpp
+    src/game/SkillIcons.cpp
+    src/game/WikiCache.cpp
+    src/game/WikiImages.cpp
+    src/game/WorldRenderer.cpp
+    src/game/TerrainDrape.cpp
+    src/game/AoeEffects.cpp
+    src/game/CompassDrawings.cpp)
 target_include_directories(gwr_core PRIVATE src)
-target_link_libraries(gwr_core PRIVATE gwr_core_logic gwr_common gwr_ui gwr_sdk imgui_dx9 gwca delayimp winmm winhttp)
+target_link_libraries(gwr_core PRIVATE gwr_core_logic gwr_gwdat gwr_common gwr_ui gwr_sdk imgui_dx9 gwca delayimp winmm winhttp windowscodecs ole32)
 # gwca.dll is loaded by Core.cpp from the install folder before the first GWCA call.
 target_link_options(gwr_core PRIVATE /DELAYLOAD:gwca.dll)
 gwr_target_defaults(gwr_core)
@@ -51,9 +86,36 @@ gwr_target_defaults(gwr_core)
 add_custom_command(TARGET gwr_core POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${GWCA_DIR}/bin/gwca.dll" "${GWR_BIN_DIR}/gwca.dll")
 
+# Gw.dat decompression and ATEX decoding, from GuildWarsMapBrowser (see src/game/gwdat/CREDITS.txt).
+add_library(gwr_gwdat STATIC src/game/gwdat/xentax.cpp src/game/gwdat/AtexReader.cpp src/game/gwdat/AtexDecompress.cpp src/game/gwdat/AtexAsm.cpp)
+target_compile_options(gwr_gwdat PRIVATE /W1 /utf-8)
+set_target_properties(gwr_gwdat PROPERTIES FOLDER "GWR")
+
+# data/enemy_armor.csv (tools/crawl_enemy_armor.py) embedded into the DLL as raw string chunks: no file to ship.
+set(ENEMY_ARMOR_CSV "${CMAKE_SOURCE_DIR}/data/enemy_armor.csv")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ENEMY_ARMOR_CSV}")
+if(EXISTS "${ENEMY_ARMOR_CSV}")
+    file(READ "${ENEMY_ARMOR_CSV}" enemy_armor_csv)
+else()
+    message(WARNING "data/enemy_armor.csv missing: enemy armor table will be empty. Generate it with: python tools/crawl_enemy_armor.py")
+    set(enemy_armor_csv "")
+endif()
+string(LENGTH "${enemy_armor_csv}" enemy_armor_len)
+set(enemy_armor_inc "\"\",\n")  # leading empty chunk keeps the array non-empty when the CSV is missing
+set(enemy_armor_pos 0)
+while(enemy_armor_pos LESS enemy_armor_len)
+    string(SUBSTRING "${enemy_armor_csv}" ${enemy_armor_pos} 8000 enemy_armor_chunk)
+    string(APPEND enemy_armor_inc "R\"csv(${enemy_armor_chunk})csv\",\n")
+    math(EXPR enemy_armor_pos "${enemy_armor_pos}+8000")
+endwhile()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/EnemyArmorData.inc" "${enemy_armor_inc}")
+
 # Game-independent logic of the built-in modules, shared with the unit tests.
-add_library(gwr_core_logic STATIC src/modules/StopwatchLogic.cpp src/modules/PreventionLogic.cpp src/modules/DailyRotation.cpp src/game/WikiParse.cpp src/game/WebSocket.cpp src/game/Http.cpp src/game/TexmodHash.cpp)
+add_library(gwr_core_logic STATIC src/modules/StopwatchLogic.cpp src/modules/PreventionLogic.cpp src/modules/DailyRotation.cpp src/modules/PartyStatsLogic.cpp src/modules/DamageLineLogic.cpp src/modules/ChatLineLogic.cpp src/modules/InventoryLogic.cpp src/modules/EasyQuestLogic.cpp src/modules/RandomizeLogic.cpp src/modules/BuildLibraryLogic.cpp src/modules/healpad/HealpadLayout.cpp src/modules/healpad/HealpadPresets.cpp src/modules/dungeonfinder/DungeonFinderLogic.cpp src/game/WikiParse.cpp src/game/EnemyArmor.cpp src/game/WebSocket.cpp src/game/Http.cpp src/game/TexmodHash.cpp src/game/TerrainGrid.cpp src/game/MapFile.cpp src/modules/worldmap/CartographyLogic.cpp src/modules/worldmap/TraderLogic.cpp src/modules/worldmap/CollectorLogic.cpp src/game/WorldOverlayLogic.cpp src/game/Pathing.cpp src/game/CompassDrawingsLogic.cpp)
+target_include_directories(gwr_core_logic PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(gwr_core_logic PUBLIC glaze::glaze)
 target_link_libraries(gwr_core_logic PUBLIC gwr_common winhttp)
-target_include_directories(gwr_core_logic PUBLIC src/modules src/game)
+target_include_directories(gwr_core_logic PUBLIC src/modules src/modules/healpad src/modules/dungeonfinder src/modules/worldmap src/game)
+# Header-only GWCA constants (map ids) for the collector table; no GWCA code is linked.
+target_include_directories(gwr_core_logic PUBLIC "${GWCA_DIR}/include")
 gwr_target_defaults(gwr_core_logic)

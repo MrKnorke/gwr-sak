@@ -1,6 +1,7 @@
 #include <winres.h>
 
 1 RT_MANIFEST "launcher.manifest"
+101 ICON "../../assets/branding/app.ico"
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 0,1,0,0
@@ -13,11 +14,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "GWR Tools launcher"
+            VALUE "FileDescription", "GWR SAK - Swiss Army Knife for Guild Wars"
             VALUE "FileVersion", "0.1.0"
-            VALUE "ProductName", "GWR Tools"
+            VALUE "ProductName", "GWR SAK"
             VALUE "ProductVersion", "0.1.0"
-            VALUE "OriginalFilename", "GWR-Tools.exe"
+            VALUE "OriginalFilename", "GWR-SAK.exe"
         END
     END
     BLOCK "VarFileInfo"

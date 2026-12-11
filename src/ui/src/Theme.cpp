@@ -141,6 +141,10 @@ void ApplyStyle(float scale, float background_alpha)
     c[ImGuiCol_TabSelectedOverline] = ToVec4(color::Accent);
     c[ImGuiCol_TextSelectedBg] = ToVec4(WithAlpha(color::Accent, 0.35f));
     c[ImGuiCol_NavCursor] = ToVec4(color::Accent);
+    // Text caret in every InputText: explicit opaque color and 2px thickness, the default 1px
+    // line vanished in the in-game DX9 overlay.
+    c[ImGuiCol_InputTextCursor] = ToVec4(color::Text);
+    style.InputTextCursorSize = 2.0f;
     c[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.55f);
 
     style.ScaleAllSizes(scale);

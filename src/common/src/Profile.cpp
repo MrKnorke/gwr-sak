@@ -1,5 +1,6 @@
 #include <gwr/Profile.h>
 
+#include <gwr/I18n.h>
 #include <gwr/Json.h>
 
 #include <Windows.h>
@@ -27,17 +28,15 @@ bool Profile::IsEnabled(std::string_view id) const
 std::vector<const ModuleInfo*> Profile::BarModules(const std::vector<ModuleInfo>& catalog) const
 {
     std::vector<const ModuleInfo*> result;
-    auto wanted = [&](const ModuleInfo& m) {
-        const auto it = modules.find(m.id);
-        return !m.game_mod && it != modules.end() && it->second.enabled && it->second.in_bar;
-    };
-    for (const auto& id : bar_order) {
-        const auto it = std::ranges::find(catalog, id, &ModuleInfo::id);
-        if (it != catalog.end() && wanted(*it)) result.push_back(&*it);
-    }
     for (const auto& m : catalog) {
-        if (wanted(m) && std::ranges::find(result, &m) == result.end()) result.push_back(&m);
+        const auto it = modules.find(m.id);
+        if (!m.game_mod && it != modules.end() && it->second.enabled && it->second.in_bar) result.push_back(&m);
     }
+    auto lower = [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c); };
+    std::ranges::stable_sort(result, [&](const ModuleInfo* a, const ModuleInfo* b) {
+        if (a->category != b->category) return a->category < b->category;
+        return std::ranges::lexicographical_compare(a->name, b->name, {}, lower, lower);
+    });
     return result;
 }
 
@@ -46,6 +45,7 @@ bool LoadProfile(const std::filesystem::path& file, Profile& profile, std::strin
     Profile loaded;
     if (!json::ReadFile(file, loaded, error)) return false;
     profile = std::move(loaded);
+    i18n::SetLanguage(i18n::FromCode(profile.language));
     return true;
 }
 

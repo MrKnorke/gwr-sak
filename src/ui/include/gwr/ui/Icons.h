@@ -11,7 +11,8 @@ namespace gwr::ui {
 //
 // Names: clock, timer, heart, ruler, stopwatch, notes, info, puzzle, heal, gear,
 // search, close, pin, power, eye, eye-off, lock, unlock, grid, play, pause, stop,
-// plus, minus, inject, folder, refresh, check, star, bar, alert, user, save, trash.
+// plus, minus, inject, folder, refresh, check, star, bar, alert, user, user-plus, user-minus,
+// ban, arrow-left, send, chat, save, trash.
 void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size, ImU32 color, float stroke = 0.0f);
 
 // Icon as an inline ImGui item of the given size.

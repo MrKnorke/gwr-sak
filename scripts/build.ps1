@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Configures, builds and tests GWR Tools, then stages dist\GWR-Tools (and a zip).
+  Configures, builds and tests GWR SAK, then stages dist\GWR-SAK (and a zip).
 .EXAMPLE
   .\scripts\build.ps1
   .\scripts\build.ps1 -Config Debug -NoTests
@@ -84,21 +84,20 @@ try {
 
     if (-not $NoPackage) {
         # Stage a clean copy first (nothing ever runs from here), zip it, then sync it into dist.
-        $stage = Join-Path $root "build\$preset\package\GWR-Tools"
+        $stage = Join-Path $root "build\$preset\package\GWR-SAK"
         if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
         New-Item -ItemType Directory -Force $stage | Out-Null
         $bin = "build/$preset/bin"
-        Copy-Item "$bin/GWR-Tools.exe", "$bin/gwr_core.dll", "$bin/gwca.dll" $stage
-        Copy-Item -Recurse "$bin/plugins" $stage
+        Copy-Item "$bin/GWR-SAK.exe", "$bin/gwr_core.dll", "$bin/gwca.dll" $stage
         Copy-Item -Recurse "$bin/game-plugins" $stage
         Copy-Item 'third_party/gwca/LICENSE' (Join-Path $stage 'LICENSE-GWCA.txt')
 
-        $zip = Join-Path $root 'dist\GWR-Tools.zip'
+        $zip = Join-Path $root 'dist\GWR-SAK.zip'
         New-Item -ItemType Directory -Force (Split-Path $zip) | Out-Null
         if (Test-Path $zip) { Remove-Item $zip }
         Compress-Archive -Path "$stage\*" -DestinationPath $zip
 
-        $dist = Join-Path $root 'dist\GWR-Tools'
+        $dist = Join-Path $root 'dist\GWR-SAK'
         $locked = Sync-Package $stage $dist
         Write-Host "Packaged: $zip"
         Write-Host "Updated:  $dist"

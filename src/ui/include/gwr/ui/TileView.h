@@ -11,7 +11,7 @@ namespace gwr::ui {
 
 struct TileViewState {
     std::string search;
-    std::string filter = "all";  // all | enabled | widget | window | tool | plugin
+    std::string filter = "all";  // all | enabled | chat | party | inventory | builds | overlay | system
     std::string selected;        // module id shown in the details panel
 };
 

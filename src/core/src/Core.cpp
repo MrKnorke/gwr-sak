@@ -9,6 +9,11 @@
 #include "game/BuildLoader.h"
 #include "game/GameText.h"
 #include "game/GameUtil.h"
+#include "game/GwDat.h"
+#include "game/MapFiles.h"
+#include "game/QuestRoute.h"
+#include "game/WikiImages.h"
+#include "game/WorldRenderer.h"
 
 #include <gwr/KeyNames.h>
 #include <gwr/Log.h>
@@ -29,6 +34,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -205,10 +211,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
             if (!repeat) ToggleBar();
             return 0;
         }
-        if (wparam == VK_ESCAPE && g_bar_open && !ImGui::GetIO().WantTextInput) {
-            SetBarOpen(false);
-            return 0;
-        }
         break;
     }
     default:
@@ -247,8 +249,9 @@ bool InitializeOnRenderThread(IDirect3DDevice9* device)
     g_applied_scale = 0.0f;
     RefreshHotkey();
     AttachWndProc();
+    g_bar_open = g_modules.GetProfile().bar_open_on_start;
     g_phase = Phase::Running;
-    toasts::Push(sdk::LogLevel::Info, std::format("GWR Tools {} loaded · {} opens the bar", kVersion, g_modules.GetProfile().bar_hotkey));
+    toasts::Push(sdk::LogLevel::Info, TRF("GWR SAK {} loaded · {} opens the bar", kVersion, g_modules.GetProfile().bar_hotkey));
     log::Info("overlay running");
     return true;
 }
@@ -258,6 +261,11 @@ void ShutdownOnRenderThread()
     g_phase = Phase::Stopping;
     DetachWndProc();
     g_modules.Shutdown();
+    quest_route::Shutdown();
+    map_files::Shutdown();
+    world_renderer::Terminate();
+    wiki_images::Shutdown();
+    gw_dat::Shutdown();
     overlay::Shutdown();
     g_render_done = true;
 }
@@ -281,6 +289,10 @@ void __cdecl OnRender(IDirect3DDevice9* device)
         overlay::ApplyScale(scale);
         g_applied_scale = scale;
     }
+
+    // In-world overlays (danger rings, loot beacons, ...) were drawn under the HUD during the
+    // frame; without the hook they are drawn here, still below the ImGui overlay.
+    world_renderer::EndFrame(device);
 
     overlay::BeginFrame();
     if (game::ShouldDrawOverlay()) {
@@ -328,28 +340,61 @@ bool LoadGwca()
 
 void Fail(const wchar_t* message)
 {
-    MessageBoxW(nullptr, message, L"GWR Tools", MB_ICONWARNING | MB_OK | MB_TOPMOST);
+    MessageBoxW(nullptr, message, L"GWR SAK", MB_ICONWARNING | MB_OK | MB_TOPMOST);
+}
+
+// Writes the faulting address and a stack trace (module + offset) to the log, so a crash in the game can be located.
+LONG CALLBACK CrashLogger(EXCEPTION_POINTERS* info)
+{
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_STACK_OVERFLOW && code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    static std::atomic<bool> logged{false};
+    if (logged.exchange(true)) return EXCEPTION_CONTINUE_SEARCH;
+
+    auto describe = [](const void* address) {
+        HMODULE module = nullptr;
+        wchar_t name[MAX_PATH]{};
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCWSTR>(address), &module) && GetModuleFileNameW(module, name, MAX_PATH)) {
+            const std::wstring path = name;
+            return std::format("{}+0x{:X}", text::Narrow(path.substr(path.find_last_of(L'\\') + 1)),
+                               static_cast<size_t>(static_cast<const char*>(address) - reinterpret_cast<const char*>(module)));
+        }
+        return std::format("0x{:X}", reinterpret_cast<size_t>(address));
+    };
+    log::Error("CRASH: exception 0x{:08X} at {} (thread {})", code, describe(info->ExceptionRecord->ExceptionAddress), GetCurrentThreadId());
+    if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2) {
+        log::Error("CRASH: {} address 0x{:X}", info->ExceptionRecord->ExceptionInformation[0] ? "write to" : "read of",
+                   static_cast<size_t>(info->ExceptionRecord->ExceptionInformation[1]));
+    }
+    void* frames[32]{};
+    const USHORT count = CaptureStackBackTrace(0, 32, frames, nullptr);
+    for (USHORT i = 0; i < count; ++i) log::Error("CRASH: #{} {}", i, describe(frames[i]));
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 DWORD WINAPI WorkerThread(LPVOID)
 {
     log::Open(paths::LogFile(std::format("core-{}", GetCurrentProcessId()), g_self));
-    log::Info("GWR Tools {} starting in process {}", kVersion, GetCurrentProcessId());
+    log::Info("GWR SAK {} starting in process {}", kVersion, GetCurrentProcessId());
     g_phase = Phase::Starting;
+    const PVOID crash_handler = AddVectoredExceptionHandler(1, CrashLogger);
 
     if (GetModuleHandleW(L"GWToolboxdll.dll")) {
-        Fail(L"GWToolbox is already running in this Guild Wars client.\nGWR Tools and GWToolbox hook the same game functions; please use only one of them.");
+        Fail(L"GWToolbox is already running in this Guild Wars client.\nGWR SAK and GWToolbox hook the same game functions; please use only one of them.");
     }
     else if (!LoadGwca()) {
         Fail(L"gwca.dll could not be loaded. Make sure it sits next to gwr_core.dll and is not blocked by your anti-virus.");
     }
     else if (!GW::Initialize()) {
         log::Error("GW::Initialize failed (game version not supported by this GWCA build?)");
-        Fail(L"GWCA could not attach to this Guild Wars version. Update GWR Tools (third_party/gwca).");
+        Fail(L"GWCA could not attach to this Guild Wars version. Update GWR SAK (third_party/gwca).");
     }
     else if (GW::Render::GetBackend() == GW::Render::Backend::GLES3) {
         log::Error("GLES3 renderer is not supported yet");
-        Fail(L"Guild Wars runs with the OpenGL ES renderer. GWR Tools currently needs the DirectX 9 renderer.");
+        Fail(L"Guild Wars runs with the OpenGL ES renderer. GWR SAK currently needs the DirectX 9 renderer.");
         GW::Terminate();
     }
     else {
@@ -372,8 +417,9 @@ DWORD WINAPI WorkerThread(LPVOID)
         GW::Terminate();
     }
 
+    if (crash_handler) RemoveVectoredExceptionHandler(crash_handler);
     g_phase = Phase::Stopped;
-    log::Info("GWR Tools stopped");
+    log::Info("GWR SAK stopped");
     log::Close();
     if (g_gwca) FreeLibrary(g_gwca);
     FreeLibraryAndExitThread(g_self, 0);

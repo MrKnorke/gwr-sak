@@ -22,6 +22,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -72,26 +73,26 @@ public:
         visible_ = *visible;
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(760, 460), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Market##gwr", visible)) {
+        if (!ImGui::Begin(TR("Market##gwr"), visible)) {
             ImGui::End();
             return;
         }
         const auto state = ws_.GetState();
         ui::StatusDot(ready_ ? ui::color::Success : state == WebSocket::State::Failed ? ui::color::Error : ui::color::Warning,
-                      ready_ ? "gwmarket.net connected" : state == WebSocket::State::Failed ? ws_.Error().c_str() : "connecting to gwmarket.net...");
+                      ready_ ? TR("gwmarket.net connected") : state == WebSocket::State::Failed ? ws_.Error().c_str() : TR("connecting to gwmarket.net..."));
         ImGui::SameLine();
-        if (ImGui::SmallButton("Website")) Open("https://gwmarket.net");
+        if (ImGui::SmallButton(TR("Website"))) Open("https://gwmarket.net");
 
         ImGui::BeginChild("##items", ImVec2(260, 0), ImGuiChildFlags_Borders);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::InputTextWithHint("##filter", "Filter items", &filter_);
+        ImGui::InputTextWithHint("##filter", TR("Filter items"), &filter_);
         for (const auto& item : listed_) {
             if (!filter_.empty() && text::ToLowerAscii(item.name).find(text::ToLowerAscii(filter_)) == std::string::npos) continue;
             const bool fav = std::ranges::find(settings_.favorites, item.name) != settings_.favorites.end();
             const auto label = std::format("{}{}  ({} / {})##{}", fav ? "* " : "", item.name, item.a.sellWeek, item.a.buyWeek, item.name);
             if (ImGui::Selectable(label.c_str(), item.name == current_)) Request(item.name);
             if (ImGui::BeginPopupContextItem()) {
-                if (ImGui::MenuItem(fav ? "Remove favourite" : "Add favourite")) {
+                if (ImGui::MenuItem(fav ? TR("Remove favourite") : TR("Add favourite"))) {
                     if (fav) std::erase(settings_.favorites, item.name);
                     else settings_.favorites.push_back(item.name);
                     SortListed();
@@ -104,26 +105,26 @@ public:
         ImGui::SameLine();
         ImGui::BeginChild("##orders");
         if (current_.empty()) {
-            ui::TextSecondary("Pick an item on the left. Numbers are sell / buy orders this week. Right click to mark favourites.");
+            ui::TextSecondary(TR("Pick an item on the left. Numbers are sell / buy orders this week. Right click to mark favourites."));
         }
         else {
             ui::Heading(current_.c_str(), ui::kFontSizeTitle);
             ImGui::SameLine();
-            if (ImGui::SmallButton("Open on gwmarket.net")) Open("https://gwmarket.net/item/" + http::UrlEncode(current_, ' '));
-            if (orders_.empty()) ui::TextSecondary("No orders received yet.");
+            if (ImGui::SmallButton(TR("Open on gwmarket.net"))) Open("https://gwmarket.net/item/" + http::UrlEncode(current_, ' '));
+            if (orders_.empty()) ui::TextSecondary(TR("No orders received yet."));
             if (ImGui::BeginTable("##o", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Sortable)) {
-                ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 40);
-                ImGui::TableSetupColumn("Qty", ImGuiTableColumnFlags_WidthFixed, 45);
-                ImGui::TableSetupColumn("Price");
-                ImGui::TableSetupColumn("Player");
-                ImGui::TableSetupColumn("Updated", ImGuiTableColumnFlags_WidthFixed, 80);
+                ImGui::TableSetupColumn(TR("Type"), ImGuiTableColumnFlags_WidthFixed, 40);
+                ImGui::TableSetupColumn(TR("Qty"), ImGuiTableColumnFlags_WidthFixed, 45);
+                ImGui::TableSetupColumn(TR("Price"));
+                ImGui::TableSetupColumn(TR("Player"));
+                ImGui::TableSetupColumn(TR("Updated"), ImGuiTableColumnFlags_WidthFixed, 80);
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableHeadersRow();
                 const auto now = std::time(nullptr);
                 for (const auto& o : orders_) {
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    ImGui::TextColored(ui::ToVec4(o.orderType == 0 ? ui::color::Success : ui::color::Info), "%s", o.orderType == 0 ? "WTS" : "WTB");
+                    ImGui::TextColored(ui::ToVec4(o.orderType == 0 ? ui::color::Success : ui::color::Info), "%s", o.orderType == 0 ? TR("WTS") : TR("WTB"));
                     ImGui::TableNextColumn();
                     ImGui::Text("%d", o.quantity);
                     ImGui::TableNextColumn();
@@ -131,7 +132,7 @@ public:
                     for (const auto& p : o.prices) {
                         if (!price.empty()) price += " or ";
                         price += std::format("{:g} {}", p.price, CurrencyName(p.type));
-                        if (p.unit && o.quantity > 1) price += std::format(" ({:.3g} each)", *p.unit);
+                        if (p.unit && o.quantity > 1) price += TRF(" ({:.3g} each)", *p.unit);
                     }
                     ImGui::TextWrapped("%s", price.c_str());
                     if (!o.description.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", o.description.c_str());
@@ -139,7 +140,7 @@ public:
                     if (ImGui::Selectable(o.player.c_str())) ImGui::SetClipboardText(o.player.c_str());
                     ImGui::TableNextColumn();
                     const auto age = o.lastRefresh ? now - static_cast<std::time_t>(o.lastRefresh / 1000) : 0;
-                    ImGui::TextDisabled("%s", age < 3600 ? std::format("{} min", age / 60).c_str() : age < 86400 ? std::format("{} h", age / 3600).c_str()
+                    ImGui::TextDisabled("%s", age < 3600 ? TRF("{} min", age / 60).c_str() : age < 86400 ? std::format("{} h", age / 3600).c_str()
                                                                                                     : std::format("{} d", age / 86400).c_str());
                 }
                 ImGui::EndTable();
@@ -151,8 +152,8 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        ImGui::Text("%zu favourites, %zu items listed.", settings_.favorites.size(), listed_.size());
-        ImGui::TextDisabled("Data comes live from gwmarket.net while the window is open.");
+        ImGui::Text(TR("%zu favourites, %zu items listed."), settings_.favorites.size(), listed_.size());
+        ImGui::TextDisabled(TR("Data comes live from gwmarket.net while the window is open."));
     }
 
 private:

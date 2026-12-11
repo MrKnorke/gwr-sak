@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -32,7 +33,7 @@ struct BuildEntry {
 };
 
 struct TeamBuild {
-    std::string name = "New team build";
+    std::string name = TR("New team build");
     bool show_numbers = true;
     std::vector<BuildEntry> builds;
 };
@@ -49,13 +50,13 @@ constexpr const char* kProfessions[] = {"", "W", "R", "Mo", "N", "Me", "E", "A",
 std::string Describe(const std::string& code)
 {
     GW::SkillbarMgr::SkillTemplate t{};
-    if (code.empty() || !GW::SkillbarMgr::DecodeSkillTemplate(t, code.c_str())) return "Not a valid template code";
+    if (code.empty() || !GW::SkillbarMgr::DecodeSkillTemplate(t, code.c_str())) return TR("Not a valid template code");
     const auto prim = static_cast<size_t>(t.primary);
     const auto sec = static_cast<size_t>(t.secondary);
     std::string out = std::format("{}/{}\n", prim < 11 ? kProfessions[prim] : "?", sec < 11 ? kProfessions[sec] : "?");
     for (const auto skill : t.skills) {
         const auto& name = game_text::SkillName(static_cast<uint32_t>(skill));
-        out += "  " + (static_cast<uint32_t>(skill) == 0 ? std::string("(empty)") : name) + "\n";
+        out += "  " + (static_cast<uint32_t>(skill) == 0 ? std::string(TR("(empty)")) : name) + "\n";
     }
     return out;
 }
@@ -76,7 +77,7 @@ public:
     {
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(560, 380), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Builds##gwr", visible)) {
+        if (!ImGui::Begin(TR("Builds##gwr"), visible)) {
             ImGui::End();
             return;
         }
@@ -90,7 +91,7 @@ public:
         for (const auto i : order) {
             if (ImGui::Selectable(std::format("{}##tb{}", tbs[i].name, i).c_str(), selected_ == static_cast<int>(i))) selected_ = static_cast<int>(i);
         }
-        if (ImGui::Button("+ Team build", ImVec2(-FLT_MIN, 0))) {
+        if (ImGui::Button(TR("+ Team build"), ImVec2(-FLT_MIN, 0))) {
             tbs.push_back({});
             tbs.back().builds.push_back({});
             selected_ = static_cast<int>(tbs.size() - 1);
@@ -102,7 +103,7 @@ public:
 
         ImGui::BeginChild("##detail");
         if (selected_ >= 0 && selected_ < static_cast<int>(tbs.size())) changed |= DrawTeam(tbs[static_cast<size_t>(selected_)]);
-        else ui::TextSecondary("Pick a team build on the left or create one.\nPaste a [Name;code] build from chat with \"Add from clipboard\".");
+        else ui::TextSecondary(TR("Pick a team build on the left or create one.\nPaste a [Name;code] build from chat with \"Add from clipboard\"."));
         ImGui::EndChild();
         ImGui::End();
         if (changed) RequestSave();
@@ -111,10 +112,10 @@ public:
     void __cdecl DrawSettings() override
     {
         bool c = false;
-        c |= ui::CheckboxHelp("Load pcons with a build", &settings_.auto_load_pcons, "Loading a build turns on exactly its pcons in the Pcons module.");
-        c |= ui::CheckboxHelp("Send pcons with a build", &settings_.auto_send_pcons, "Posting a build also posts its pcons in party chat.");
-        c |= ImGui::Checkbox("Sort team builds by name", &settings_.order_by_name);
-        ImGui::Text("%zu team builds saved.", settings_.teambuilds.size());
+        c |= ui::CheckboxHelp(TR("Load pcons with a build"), &settings_.auto_load_pcons, TR("Loading a build turns on exactly its pcons in the Pcons module."));
+        c |= ui::CheckboxHelp(TR("Send pcons with a build"), &settings_.auto_send_pcons, TR("Posting a build also posts its pcons in party chat."));
+        c |= ImGui::Checkbox(TR("Sort team builds by name"), &settings_.order_by_name);
+        ImGui::Text(TR("%zu team builds saved."), settings_.teambuilds.size());
         if (c) RequestSave();
     }
 
@@ -126,7 +127,7 @@ private:
             ImGui::SetNextItemWidth(-160);
             changed |= ImGui::InputText("##tbname", &tb.name);
             ImGui::SameLine();
-            changed |= ImGui::Checkbox("Numbers", &tb.show_numbers);
+            changed |= ImGui::Checkbox(TR("Numbers"), &tb.show_numbers);
         }
         else {
             ui::Heading(tb.name.c_str(), ui::kFontSizeTitle);
@@ -143,12 +144,12 @@ private:
                 const auto label = (tb.show_numbers ? std::format("{}. ", i + 1) : std::string{}) + (b.name.empty() ? "(unnamed)" : b.name);
                 if (editing_) {
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    changed |= ImGui::InputTextWithHint("##name", "Name", &b.name);
+                    changed |= ImGui::InputTextWithHint("##name", TR("Name"), &b.name);
                     ImGui::TableNextColumn();
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    changed |= ImGui::InputTextWithHint("##code", "Template code", &b.code);
+                    changed |= ImGui::InputTextWithHint("##code", TR("Template code"), &b.code);
                     ImGui::TableNextColumn();
-                    if (pcons && ImGui::SmallButton(std::format("Pcons ({})", b.pcons.size()).c_str())) ImGui::OpenPopup("pcons");
+                    if (pcons && ImGui::SmallButton(TRF("Pcons ({})", b.pcons.size()).c_str())) ImGui::OpenPopup("pcons");
                     if (ImGui::BeginPopup("pcons")) {
                         for (const auto& [id, short_name] : pcons_api::List()) {
                             bool on = std::ranges::find(b.pcons, id) != b.pcons.end();
@@ -165,9 +166,9 @@ private:
                 }
                 else {
                     if (ImGui::Button(label.c_str(), ImVec2(-FLT_MIN, 0))) Send(tb, i);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Post in party chat\n%s", Describe(b.code).c_str());
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Post in party chat\n%s"), Describe(b.code).c_str());
                     ImGui::TableNextColumn();
-                    if (ImGui::Button("Load")) Load(b);
+                    if (ImGui::Button(TR("Load"))) Load(b);
                 }
                 ImGui::PopID();
             }
@@ -179,12 +180,12 @@ private:
         }
 
         if (editing_) {
-            if (ImGui::Button("+ Build")) {
+            if (ImGui::Button(TR("+ Build"))) {
                 tb.builds.push_back({});
                 changed = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Add from clipboard")) {
+            if (ImGui::Button(TR("Add from clipboard"))) {
                 std::string name, code;
                 const char* clip = ImGui::GetClipboardText();
                 if (clip && build_loader::ParseChatBuild(clip, &name, &code)) {
@@ -192,14 +193,14 @@ private:
                     changed = true;
                 }
                 else {
-                    sdk::Toast(sdk::LogLevel::Warn, "Clipboard holds no build code");
+                    sdk::Toast(sdk::LogLevel::Warn, TR("Clipboard holds no build code"));
                 }
             }
             ImGui::SameLine();
-            if (ImGui::Button("Delete team build")) ImGui::OpenPopup("delete?");
+            if (ImGui::Button(TR("Delete team build"))) ImGui::OpenPopup("delete?");
             if (ImGui::BeginPopup("delete?")) {
-                ImGui::Text("Delete \"%s\"?", tb.name.c_str());
-                if (ImGui::Button("Delete")) {
+                ImGui::Text(TR("Delete \"%s\"?"), tb.name.c_str());
+                if (ImGui::Button(TR("Delete"))) {
                     settings_.teambuilds.erase(settings_.teambuilds.begin() + selected_);
                     selected_ = -1;
                     changed = true;
@@ -209,12 +210,12 @@ private:
                 if (selected_ < 0) return true;
             }
         }
-        else if (ui::SecondaryButton("Send all", "notes")) {
+        else if (ui::SecondaryButton(TR("Send all"), "notes")) {
             game_util::QueueChat('#', text::Widen(tb.name));
             for (size_t i = 0; i < tb.builds.size(); ++i) Send(tb, i);
         }
         ImGui::SameLine();
-        if (ImGui::Button(editing_ ? "Done" : "Edit")) editing_ = !editing_;
+        if (ImGui::Button(editing_ ? TR("Done") : TR("Edit"))) editing_ = !editing_;
         return changed;
     }
 

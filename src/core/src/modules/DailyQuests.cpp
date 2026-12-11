@@ -4,6 +4,7 @@
 #include "BuiltinModules.h"
 #include "DailyQuestsData.h"
 #include "DailyRotation.h"
+#include "TravelApi.h"
 #include "game/GameText.h"
 #include "game/Http.h"
 
@@ -21,6 +22,7 @@
 #include <format>
 #include <iterator>
 #include <string>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -104,7 +106,7 @@ void OpenWiki(const std::string& term)
 
 void Print(const std::string& message)
 {
-    GW::Chat::WriteChat(GW::Chat::CHANNEL_GWCA1, text::Widen(message).c_str(), L"GWR Tools");
+    GW::Chat::WriteChat(GW::Chat::CHANNEL_GWCA1, text::Widen(message).c_str(), L"GWR SAK");
 }
 
 constexpr const char* kTitles[] = {"Zaishen Mission", "Zaishen Bounty", "Zaishen Combat", "Zaishen Vanquish", "Wanted", "Vanguard", "Nicholas Sandford"};
@@ -127,16 +129,16 @@ public:
     {
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(760, 360), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Daily Quests##gwr", visible)) {
+        if (!ImGui::Begin(TR("Daily Quests##gwr"), visible)) {
             ImGui::End();
             return;
         }
         const auto now = std::time(nullptr);
-        ImGui::Text("Nicholas the Traveller: %s", Nicholas(now).c_str());
+        ImGui::Text(TR("Nicholas the Traveller: %s"), Nicholas(now).c_str());
         ImGui::SameLine();
-        ImGui::TextDisabled("(changes in %s)", Until(NextRotation(now, kNicholasEpoch, kWeek)).c_str());
-        ImGui::Text("Weekly bonus: %s  ·  %s", WeeklyBonus(now, false).c_str(), WeeklyBonus(now, true).c_str());
-        ImGui::TextDisabled("Daily quests change in %s", Until(NextRotation(now, kZaishenMissionEpoch, kDay)).c_str());
+        ImGui::TextDisabled(TR("(changes in %s)"), Until(NextRotation(now, kNicholasEpoch, kWeek)).c_str());
+        ImGui::Text(TR("Weekly bonus: %s  ·  %s"), WeeklyBonus(now, false).c_str(), WeeklyBonus(now, true).c_str());
+        ImGui::TextDisabled(TR("Daily quests change in %s"), Until(NextRotation(now, kZaishenMissionEpoch, kDay)).c_str());
 
         const bool shown[] = {settings_.show_mission, settings_.show_bounty, settings_.show_combat, settings_.show_vanquish,
                               settings_.show_wanted,  settings_.show_vanguard, settings_.show_sandford};
@@ -144,7 +146,7 @@ public:
         for (const bool s : shown) columns += s ? 1 : 0;
         if (ImGui::BeginTable("##daily", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
             ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed, 70);
+            ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 70);
             for (int c = 0; c < 7; ++c) {
                 if (shown[c]) ImGui::TableSetupColumn(kTitles[c]);
             }
@@ -155,14 +157,14 @@ public:
                 ImGui::TableNextColumn();
                 std::tm tm{};
                 localtime_s(&tm, &t);
-                ImGui::TextUnformatted(d == 0 ? "Today" : std::format("{:02}.{:02}.", tm.tm_mday, tm.tm_mon + 1).c_str());
+                ImGui::TextUnformatted(d == 0 ? TR("Today") : std::format("{:02}.{:02}.", tm.tm_mday, tm.tm_mon + 1).c_str());
                 for (int c = 0; c < 7; ++c) {
                     if (!shown[c]) continue;
                     ImGui::TableNextColumn();
                     const auto name = Daily(c, t);
                     ImGui::PushID(d * 10 + c);
                     if (ImGui::Selectable(name.c_str())) OpenWiki(c == 3 || c == 0 ? name : name);
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to open the wiki");
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Click to open the wiki"));
                     ImGui::PopID();
                 }
             }
@@ -174,27 +176,39 @@ public:
     void __cdecl DrawSettings() override
     {
         auto& s = settings_;
-        bool c = ImGui::SliderInt("Days shown", &s.days, 1, 60);
-        c |= ImGui::Checkbox("Zaishen Mission", &s.show_mission);
-        c |= ImGui::Checkbox("Zaishen Bounty", &s.show_bounty);
-        c |= ImGui::Checkbox("Zaishen Combat", &s.show_combat);
-        c |= ImGui::Checkbox("Zaishen Vanquish", &s.show_vanquish);
-        c |= ImGui::Checkbox("Wanted by the Shining Blade", &s.show_wanted);
-        c |= ImGui::Checkbox("Vanguard", &s.show_vanguard);
-        c |= ImGui::Checkbox("Nicholas Sandford (pre-Searing)", &s.show_sandford);
-        ImGui::TextDisabled("Chat: /zm /zb /zc /zv /wanted /vanguard /nicholas /weekly, add 'tomorrow'.");
+        bool c = ImGui::SliderInt(TR("Days shown"), &s.days, 1, 60);
+        c |= ImGui::Checkbox(TR("Zaishen Mission"), &s.show_mission);
+        c |= ImGui::Checkbox(TR("Zaishen Bounty"), &s.show_bounty);
+        c |= ImGui::Checkbox(TR("Zaishen Combat"), &s.show_combat);
+        c |= ImGui::Checkbox(TR("Zaishen Vanquish"), &s.show_vanquish);
+        c |= ImGui::Checkbox(TR("Wanted by the Shining Blade"), &s.show_wanted);
+        c |= ImGui::Checkbox(TR("Vanguard"), &s.show_vanguard);
+        c |= ImGui::Checkbox(TR("Nicholas Sandford (pre-Searing)"), &s.show_sandford);
+        ImGui::TextDisabled(TR("Chat: /zm /zb /zc /zv /wanted /vanguard /nicholas /weekly, add 'tomorrow', or 'travel' after /zm /zb /zc /zv."));
         if (c) RequestSave();
     }
 
 private:
     static void __cdecl OnCommand(GW::HookStatus*, const wchar_t* cmd, int argc, const LPWSTR* argv)
     {
+        const std::wstring c0 = argc > 0 ? argv[0] : (cmd ? cmd : L"");
+        if (argc > 1 && (std::wstring_view(argv[1]) == L"travel" || std::wstring_view(argv[1]) == L"take")) {
+            constexpr std::pair<const wchar_t*, travel_api::Zaishen> kTravel[] = {
+                {L"zm", travel_api::Zaishen::Mission}, {L"zb", travel_api::Zaishen::Bounty},
+                {L"zc", travel_api::Zaishen::Combat}, {L"zv", travel_api::Zaishen::Vanquish}};
+            for (const auto& [name, kind] : kTravel) {
+                if (c0 != name) continue;
+                if (travel_api::Available()) travel_api::TravelZaishen(kind);
+                else Print(TR("Turn on the Travel module to travel to Zaishen quests"));
+                return;
+            }
+        }
         const bool tomorrow = argc > 1 && std::wstring_view(argv[1]) == L"tomorrow";
         const auto t = std::time(nullptr) + (tomorrow ? kDay : 0);
         const std::wstring c = argc > 0 ? argv[0] : (cmd ? cmd : L"");
         const char* when = tomorrow ? "Tomorrow" : "Today";
-        if (c == L"nicholas") return Print(std::format("Nicholas the Traveller: {}", Nicholas(t)));
-        if (c == L"weekly") return Print(std::format("Weekly bonus: {} / {}", WeeklyBonus(t, false), WeeklyBonus(t, true)));
+        if (c == L"nicholas") return Print(TRF("Nicholas the Traveller: {}", Nicholas(t)));
+        if (c == L"weekly") return Print(TRF("Weekly bonus: {} / {}", WeeklyBonus(t, false), WeeklyBonus(t, true)));
         for (int i = 0; i < 6; ++i) {
             if (c == kCommands[i]) return Print(std::format("{}'s {}: {}", when, kTitles[i], Daily(i, t)));
         }

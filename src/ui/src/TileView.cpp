@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::ui {
 
@@ -21,16 +22,43 @@ struct FilterDef {
 };
 
 constexpr std::array kFilters = {
-    FilterDef{"all", "All"},       FilterDef{"enabled", "Enabled"}, FilterDef{"widget", "Widgets"},
-    FilterDef{"window", "Windows"}, FilterDef{"tool", "Tools"},     FilterDef{"plugin", "Plugins"},
+    FilterDef{"all", "All"},
+    FilterDef{"enabled", "Enabled"},
+    FilterDef{"chat", "Chat & Social"},
+    FilterDef{"party", "Party & Dungeon Finder"},
+    FilterDef{"inventory", "Inventory & Storage"},
+    FilterDef{"builds", "Builds & Team Builds"},
+    FilterDef{"overlay", "Overlay, Controls & Tools"},
+    FilterDef{"system", "Launcher, System & Settings"},
 };
+
+// Group of a module. Third-party plugins and game mods (texture mods) belong to "system".
+std::string_view GroupOf(const ModuleInfo& m)
+{
+    if (!m.builtin || m.game_mod || m.category == Category::Plugin) return "system";
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 18> kGroups = {{
+        {"social_network", "chat"},     {"trade", "chat"},              {"chat_commands", "chat"},
+        {"travel", "party"},            {"party_statistics", "party"},  {"hero_board", "party"},
+        {"bonds", "party"},             {"damage", "party"},            {"skill_monitor", "party"},
+        {"party_window_compact", "party"},
+        {"inventory_manager", "inventory"}, {"market", "inventory"},    {"loot_beacons", "inventory"},
+        {"builds", "builds"},           {"build_library", "builds"},    {"hero_builds", "builds"},
+        {"ui_storage", "system"},       {"latency", "system"},
+    }};
+    for (const auto& [id, group] : kGroups) {
+        if (m.id == id) return group;
+    }
+    if (m.id == "server_info" || m.id == "info" || m.id == "texture_recorder") return "system";
+    return "overlay";
+}
 
 bool PassesFilter(const ModuleInfo& m, const Profile& profile, std::string_view filter)
 {
-    if (filter == "all") return true;
     if (filter == "enabled") return profile.IsEnabled(m.id);
-    if (filter == "plugin") return !m.builtin;
-    return text::ToLowerAscii(CategoryName(m.category)) == filter;
+    for (const auto& f : kFilters) {
+        if (filter == f.key && filter != "all") return GroupOf(m) == filter;
+    }
+    return true;  // "all" and stale values from older settings (widget/window/tool/plugin)
 }
 
 ImU32 CategoryColor(Category c)
@@ -63,13 +91,13 @@ bool DrawTileToolbar(const std::vector<ModuleInfo>& catalog, const Profile& prof
 {
     bool changed = false;
     const float search_w = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 22.0f);
-    changed |= SearchBox("##search", &state.search, "Search modules, tags, categories...", search_w);
+    changed |= SearchBox("##search", &state.search, TR("Search modules, tags, categories..."), search_w);
 
     ImGui::Dummy(ImVec2(0, 2));
     for (const auto& f : kFilters) {
         int count = 0;
         for (const auto& m : catalog) count += PassesFilter(m, profile, f.key) ? 1 : 0;
-        if (Chip(f.label, state.filter == f.key, count)) {
+        if (Chip(TR(f.label), state.filter == f.key, count)) {
             state.filter = f.key;
             changed = true;
         }
@@ -86,7 +114,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
     const auto modules = FilterModules(catalog, profile, state);
     if (modules.empty()) {
         ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() * 2));
-        TextSecondary("No module matches \"%s\".", state.search.c_str());
+        TextSecondary(TR("No module matches \"%s\"."), state.search.c_str());
         return result;
     }
 
@@ -132,10 +160,10 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         const float right_reserved = 46.0f * scale;
         const ImVec4 title_clip(text_x, p0.y, p1.x - right_reserved, p1.y);
         draw->AddText(fonts->bold, kFontSize * 1.08f * scale, ImVec2(text_x, p0.y + pad - 1.0f * scale), color::Text,
-                      m.name.c_str(), nullptr, 0.0f, &title_clip);
+                      TR(m.name), nullptr, 0.0f, &title_clip);
 
         const auto category = m.game_mod ? std::string("Plugin · ") + m.version
-                                         : std::string(CategoryName(m.category)) + (m.builtin ? "" : " · Plugin");
+                                         : std::string(TR(CategoryName(m.category).data())) + (m.builtin ? "" : " · Plugin");
         draw->AddText(fonts->regular, kFontSizeSmall * scale, ImVec2(text_x, p0.y + pad + 20.0f * scale),
                       CategoryColor(m.builtin ? m.category : Category::Plugin), category.c_str());
 
@@ -143,7 +171,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         const float bottom_bar = 34.0f * scale;
         const ImVec4 desc_clip(p0.x + pad, desc_y, p1.x - pad, p1.y - bottom_bar);
         draw->AddText(fonts->regular, kFontSizeSmall * scale, ImVec2(p0.x + pad, desc_y), color::TextSecondary,
-                      m.description.c_str(), nullptr, tile_w - pad * 2, &desc_clip);
+                      TR(m.description), nullptr, tile_w - pad * 2, &desc_clip);
 
         // Bottom row: status on the left, bar pin + visibility + enable switch on the right.
         const float row_y = p1.y - bottom_bar + 4.0f * scale;
@@ -166,7 +194,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         const float switch_w = ImGui::GetFrameHeight() * 0.78f * 1.8f;
         float x = p1.x - pad - switch_w;
         ImGui::SetCursorScreenPos(ImVec2(x, row_y));
-        if (ToggleSwitch("##enabled", &st.enabled, st.enabled ? "Enabled - click to disable" : "Disabled - click to enable")) {
+        if (ToggleSwitch("##enabled", &st.enabled, st.enabled ? TR("Enabled - click to disable") : TR("Disabled - click to enable"))) {
             if (st.enabled && m.category == Category::Widget) st.visible = true;
             result.profile_changed = true;
         }
@@ -174,7 +202,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         ImGui::BeginDisabled(!st.enabled);
         x -= button + 4.0f * scale;
         ImGui::SetCursorScreenPos(ImVec2(x, row_y + (ImGui::GetFrameHeight() - button) * 0.5f));
-        if (!m.game_mod && IconButton("##bar", "bar", button, st.in_bar ? "Shown in the Ctrl+F12 bar" : "Hidden from the Ctrl+F12 bar",
+        if (!m.game_mod && IconButton("##bar", "bar", button, st.in_bar ? TR("Shown in the Ctrl+F12 bar") : TR("Hidden from the Ctrl+F12 bar"),
                        st.in_bar && st.enabled)) {
             st.in_bar = !st.in_bar;
             result.profile_changed = true;
@@ -182,7 +210,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         if (options.show_visibility && !m.game_mod) {
             x -= button + 2.0f * scale;
             ImGui::SetCursorScreenPos(ImVec2(x, row_y + (ImGui::GetFrameHeight() - button) * 0.5f));
-            if (IconButton("##visible", st.visible ? "eye" : "eye-off", button, st.visible ? "Hide" : "Show",
+            if (IconButton("##visible", st.visible ? "eye" : "eye-off", button, st.visible ? TR("Hide") : TR("Show"),
                            st.visible && st.enabled)) {
                 st.visible = !st.visible;
                 result.profile_changed = true;
@@ -211,34 +239,34 @@ bool DrawModuleDetails(const ModuleInfo& info, Profile& profile)
     ImGui::Dummy(ImVec2(icon_box, icon_box));
     ImGui::SameLine();
     ImGui::BeginGroup();
-    Heading(info.name.c_str(), kFontSizeTitle);
+    Heading(TR(info.name), kFontSizeTitle);
     const auto meta = info.game_mod ? "Plugin · " + info.version
-                                    : std::format("{}{}{}", CategoryName(info.category), info.builtin ? " · Built-in" : " · Plugin",
+                                    : std::format("{}{}{}", TR(CategoryName(info.category).data()), info.builtin ? TR(" · Built-in") : " · Plugin",
                                                   info.version.empty() ? "" : " · v" + info.version);
     TextSecondary("%s", meta.c_str());
     ImGui::EndGroup();
 
     ImGui::Spacing();
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(info.description.c_str());
+    ImGui::TextUnformatted(TR(info.description));
     ImGui::PopTextWrapPos();
-    if (!info.author.empty() && !info.builtin) TextSecondary("by %s", info.author.c_str());
+    if (!info.author.empty() && !info.builtin) TextSecondary(TR("by %s"), info.author.c_str());
     if (info.gameplay) {
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, color::Warning);
-        ImGui::TextWrapped("Acts in the game. Paused automatically in PvP, loading screens and character select.");
+        ImGui::TextWrapped(TR("Acts in the game. Paused automatically in PvP, loading screens and character select."));
         ImGui::PopStyleColor();
     }
 
     ImGui::Spacing();
-    ImGui::SeparatorText("Options");
+    ImGui::SeparatorText(TR("Options"));
     auto row = [&](const char* id, const char* label, bool* value, const char* help) {
         ImGui::PushID(id);
         if (ToggleSwitch("##switch", value)) changed = true;
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (help) HelpTooltip(help);
+        ImGui::TextUnformatted(TR(label));
+        if (help) HelpTooltip(TR(help));
         ImGui::PopID();
     };
     const bool was_enabled = st.enabled;

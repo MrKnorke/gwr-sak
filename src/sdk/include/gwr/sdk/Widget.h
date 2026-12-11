@@ -15,9 +15,10 @@ inline bool LayoutMode()
 
 // Begins a HUD widget window: borderless and click-through while playing, movable
 // with an outline while the Ctrl+F12 bar is open. Always pair with EndWidget().
-inline bool BeginWidget(const char* name, ImVec2 default_pos, float background_alpha = 0.0f)
+inline bool BeginWidget(const char* name, ImVec2 default_pos, float background_alpha = 0.0f, bool locked = false)
 {
-    const bool layout = LayoutMode();
+    // `locked`: stays click-through, unmoved and clear even while the layout bar is open.
+    const bool layout = LayoutMode() && !locked;
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoCollapse |
                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBringToFrontOnFocus;

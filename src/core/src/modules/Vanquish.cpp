@@ -11,6 +11,7 @@
 #include <GWCA/Managers/PartyMgr.h>
 
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -33,7 +34,7 @@ public:
         if (!active && !sdk::LayoutMode()) return;
         const auto* vp = ImGui::GetMainViewport();
         if (sdk::BeginWidget("Vanquish##gwr", ImVec2(vp->Size.x - 260.0f, 220.0f))) {
-            sdk::OutlinedText(sdk::Host().font_regular, 16.0f, ui::color::TextSecondary, "Vanquished");
+            sdk::OutlinedText(sdk::Host().font_regular, 16.0f, ui::color::TextSecondary, TR("Vanquished"));
             sdk::OutlinedText(sdk::Host().font_bold, settings_.size, ui::color::Text, std::format("{} / {}", killed, killed + left).c_str());
             if (active && ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
                 game_util::QueueChat('#', std::format(L"We have vanquished {} {}! {} {} remaining.", killed, killed == 1 ? L"foe" : L"foes", left,
@@ -45,8 +46,8 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        if (ImGui::SliderFloat("Size", &settings_.size, 14.0f, 72.0f, "%.0f px")) RequestSave();
-        ImGui::TextDisabled("Shown in Hard Mode explorable areas with foes left to kill.");
+        if (ImGui::SliderFloat(TR("Size"), &settings_.size, 14.0f, 72.0f, TR("%.0f px"))) RequestSave();
+        ImGui::TextDisabled(TR("Shown in Hard Mode explorable areas with foes left to kill."));
     }
 };
 

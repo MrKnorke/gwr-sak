@@ -13,6 +13,9 @@ inline constexpr int kGameLanguage = -1;
 inline constexpr int kEnglish = 0;
 
 const std::string& Decode(std::wstring_view encoded, int language = kGameLanguage);
+// Like Decode, but keeps the game's markup (<c=@ItemEnhance>...</c>, <br>, newlines), e.g.
+// for item descriptions drawn with the game's colours.
+const std::string& DecodeMarkup(std::wstring_view encoded, int language = kGameLanguage);
 const std::string& DecodeId(uint32_t string_id, int language = kGameLanguage);
 
 const std::string& SkillName(uint32_t skill_id, int language = kGameLanguage);

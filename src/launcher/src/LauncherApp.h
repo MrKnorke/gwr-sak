@@ -93,7 +93,7 @@ private:
     std::vector<std::filesystem::path> gw_launcher_files_;
 };
 
-// Headless mode for "GWR-Tools.exe --inject [--pid N] [--quiet]" (GWToolbox style quick start).
+// Headless mode for "GWR-SAK.exe --inject [--pid N] [--quiet]" (GWToolbox style quick start).
 int RunInjectCommand(DWORD pid, bool quiet);
 
 }

@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -166,34 +167,34 @@ public:
     {
         auto& s = settings_;
         bool c = false;
-        ImGui::SeparatorText("Skill overlay");
-        c |= ImGui::SliderFloat("Text size##rech", &s.font_recharge, 12.0f, 72.0f, "%.0f");
-        c |= ui::ColorEdit("Text color##rech", &s.color_text_recharge);
+        ImGui::SeparatorText(TR("Skill overlay"));
+        c |= ImGui::SliderFloat(TR("Text size##rech"), &s.font_recharge, 12.0f, 72.0f, "%.0f");
+        c |= ui::ColorEdit(TR("Text color##rech"), &s.color_text_recharge);
         ImGui::SameLine();
-        c |= ui::ColorEdit("Outline##rech", &s.color_text_outline);
+        c |= ui::ColorEdit(TR("Outline##rech"), &s.color_text_outline);
         ImGui::SameLine();
-        c |= ui::ColorEdit("Border", &s.color_border);
-        c |= ui::CheckboxHelp("Paint skills by effect duration", &s.display_skill_overlay, "Colors a skill by how long its effect on you still lasts.");
+        c |= ui::ColorEdit(TR("Border"), &s.color_border);
+        c |= ui::CheckboxHelp(TR("Paint skills by effect duration"), &s.display_skill_overlay, TR("Colors a skill by how long its effect on you still lasts."));
         if (s.display_skill_overlay || s.effect_text_color || s.effect_progress_bar_color) c |= DrawThresholds();
-        c |= ImGui::InputInt("Decimal threshold (ms)", &s.decimal_threshold);
-        c |= ImGui::Checkbox("Round up whole seconds", &s.round_up);
+        c |= ImGui::InputInt(TR("Decimal threshold (ms)"), &s.decimal_threshold);
+        c |= ImGui::Checkbox(TR("Round up whole seconds"), &s.round_up);
 
-        ImGui::SeparatorText("Effect monitor");
-        c |= ImGui::Checkbox("Show effect monitor", &s.display_effect_monitor);
+        ImGui::SeparatorText(TR("Effect monitor"));
+        c |= ImGui::Checkbox(TR("Show effect monitor"), &s.display_effect_monitor);
         if (s.display_effect_monitor) {
             const bool vertical = layout_ == Layout::Column || layout_ == Layout::Columns;
-            c |= ImGui::SliderFloat(vertical ? "Effect width" : "Effect height", &s.effect_monitor_size, 8.0f, 64.0f, "%.0f");
-            c |= ImGui::SliderInt("Offset", &s.effect_monitor_offset, -200, 200);
-            if (layout_ == Layout::Rows || layout_ == Layout::Columns) c |= ImGui::Checkbox("Effects on both sides of the skill bar", &s.effects_symmetric);
-            c |= ui::CheckboxHelp("Show stacking effects", &s.display_multiple_effects, "E.g. Shroud of Distress cast several times with Shadow Form.");
-            if (s.display_multiple_effects) c |= ImGui::Checkbox("Newest effect last", &s.effects_flip_order);
-            c |= ImGui::Checkbox("Color text by duration", &s.effect_text_color);
-            c |= ImGui::Checkbox("Color progress bar by duration", &s.effect_progress_bar_color);
-            c |= ImGui::SliderFloat("Text size##eff", &s.font_effects, 10.0f, 48.0f, "%.0f");
-            if (!s.effect_text_color) c |= ui::ColorEdit("Text color##eff", &s.color_text_effects);
-            c |= ui::ColorEdit("Background##eff", &s.color_effect_background);
-            if (!s.effect_progress_bar_color) c |= ui::ColorEdit("Progress bar", &s.color_effect_progress);
-            c |= ui::ColorEdit("Border##eff", &s.color_effect_border);
+            c |= ImGui::SliderFloat(vertical ? TR("Effect width") : TR("Effect height"), &s.effect_monitor_size, 8.0f, 64.0f, "%.0f");
+            c |= ImGui::SliderInt(TR("Offset"), &s.effect_monitor_offset, -200, 200);
+            if (layout_ == Layout::Rows || layout_ == Layout::Columns) c |= ImGui::Checkbox(TR("Effects on both sides of the skill bar"), &s.effects_symmetric);
+            c |= ui::CheckboxHelp(TR("Show stacking effects"), &s.display_multiple_effects, TR("E.g. Shroud of Distress cast several times with Shadow Form."));
+            if (s.display_multiple_effects) c |= ImGui::Checkbox(TR("Newest effect last"), &s.effects_flip_order);
+            c |= ImGui::Checkbox(TR("Color text by duration"), &s.effect_text_color);
+            c |= ImGui::Checkbox(TR("Color progress bar by duration"), &s.effect_progress_bar_color);
+            c |= ImGui::SliderFloat(TR("Text size##eff"), &s.font_effects, 10.0f, 48.0f, "%.0f");
+            if (!s.effect_text_color) c |= ui::ColorEdit(TR("Text color##eff"), &s.color_text_effects);
+            c |= ui::ColorEdit(TR("Background##eff"), &s.color_effect_background);
+            if (!s.effect_progress_bar_color) c |= ui::ColorEdit(TR("Progress bar"), &s.color_effect_progress);
+            c |= ui::ColorEdit(TR("Border##eff"), &s.color_effect_border);
         }
         if (c) RequestSave();
     }
@@ -204,15 +205,15 @@ private:
         auto& s = settings_;
         bool c = false;
         ImGui::Indent();
-        c |= ui::ColorEdit("Long", &s.color_long);
-        c |= ui::ColorEdit("Medium", &s.color_medium);
+        c |= ui::ColorEdit(TR("Long"), &s.color_long);
+        c |= ui::ColorEdit(TR("Medium"), &s.color_medium);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120);
-        c |= ImGui::DragInt("ms left##m", &s.medium_threshold, 10.0f, 1, 180000);
-        c |= ui::ColorEdit("Short", &s.color_short);
+        c |= ImGui::DragInt(TR("ms left##m"), &s.medium_threshold, 10.0f, 1, 180000);
+        c |= ui::ColorEdit(TR("Short"), &s.color_short);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(120);
-        c |= ImGui::DragInt("ms left##s", &s.short_threshold, 10.0f, 1, 180000);
+        c |= ImGui::DragInt(TR("ms left##s"), &s.short_threshold, 10.0f, 1, 180000);
         ImGui::Unindent();
         return c;
     }

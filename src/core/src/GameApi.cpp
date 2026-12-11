@@ -8,6 +8,7 @@
 #include <GWCA/Managers/UIMgr.h>
 
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core::game {
 
@@ -45,10 +46,10 @@ bool ShouldDrawOverlay()
 
 std::string StatusText()
 {
-    if (!IsMapReady()) return "Loading / character select";
+    if (!IsMapReady()) return TR("Loading / character select");
     const auto type = GW::Map::GetInstanceType();
-    const char* kind = type == GW::Constants::InstanceType::Outpost ? "Outpost" : "Explorable";
-    return std::format("Map {} · {}{}", MapId(), kind, IsPvP() ? " · PvP (gameplay modules paused)" : "");
+    const char* kind = type == GW::Constants::InstanceType::Outpost ? TR("Outpost") : TR("Explorable");
+    return TRF("Map {} · {}{}", MapId(), kind, IsPvP() ? TR(" · PvP (gameplay modules paused)") : "");
 }
 
 }

@@ -1,9 +1,10 @@
 // Port of GWToolbox++ BondsWidget (MIT): one column per maintainable enchantment or
 // refrain on your bar, one row per party member next to the party window. Click to
-// cast, click an active bond to drop it. Skills show as abbreviations instead of icons.
+// cast, click an active bond to drop it. Skills show as their Gw.dat icons (abbreviations while loading).
 #include "BuiltinModules.h"
 #include "game/GameText.h"
 #include "game/PartyWindow.h"
+#include "game/SkillIcons.h"
 
 #include <gwr/sdk/Widget.h>
 #include <gwr/ui/Theme.h>
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -175,20 +177,20 @@ public:
         auto& s = settings_;
         bool c = false;
         if (BarBonds().empty()) {
-            ImGui::TextColored(ui::ToVec4(ui::color::Warning), "Put a maintained enchantment or refrain on your skill bar to see the widget.");
+            ImGui::TextColored(ui::ToVec4(ui::color::Warning), TR("Put a maintained enchantment or refrain on your skill bar to see the widget."));
         }
-        c |= ImGui::Checkbox("Hide in outposts", &s.hide_in_outpost);
-        c |= ui::CheckboxHelp("On top of the health bars", &s.overlay_party_window, "Off: next to the party window. On: over the health bars.");
-        c |= ImGui::DragInt("Offset from party window", &s.user_offset);
-        c |= ImGui::Checkbox("Click to cast", &s.click_to_cast);
+        c |= ImGui::Checkbox(TR("Hide in outposts"), &s.hide_in_outpost);
+        c |= ui::CheckboxHelp(TR("On top of the health bars"), &s.overlay_party_window, TR("Off: next to the party window. On: over the health bars."));
+        c |= ImGui::DragInt(TR("Offset from party window"), &s.user_offset);
+        c |= ImGui::Checkbox(TR("Click to cast"), &s.click_to_cast);
         ImGui::SameLine();
-        c |= ImGui::Checkbox("Click to drop", &s.click_to_drop);
-        c |= ui::CheckboxHelp("Show for allies", &s.show_allies, "Allies shown in the party window, e.g. summoning stones.");
-        c |= ImGui::Checkbox("Flip order", &s.flip_bonds);
-        c |= ui::ColorEdit("Background", &s.background);
+        c |= ImGui::Checkbox(TR("Click to drop"), &s.click_to_drop);
+        c |= ui::CheckboxHelp(TR("Show for allies"), &s.show_allies, TR("Allies shown in the party window, e.g. summoning stones."));
+        c |= ImGui::Checkbox(TR("Flip order"), &s.flip_bonds);
+        c |= ui::ColorEdit(TR("Background"), &s.background);
         ImGui::SameLine();
-        c |= ui::ColorEdit("Low attribute overlay", &s.low_attribute_overlay);
-        ImGui::SeparatorText("Tracked skills");
+        c |= ui::ColorEdit(TR("Low attribute overlay"), &s.low_attribute_overlay);
+        ImGui::SeparatorText(TR("Tracked skills"));
         if (ImGui::BeginTable("##bonds", 2)) {
             for (const auto& def : kBonds) {
                 ImGui::TableNextColumn();
@@ -199,7 +201,7 @@ public:
                     s.enabled[std::to_string(static_cast<uint32_t>(def.id))] = on;
                     c = true;
                 }
-                if (def.refrain) ui::HelpTooltip("Refrains only show on you and your own heroes; the game does not tell other players' refrains.");
+                if (def.refrain) ui::HelpTooltip(TR("Refrains only show on you and your own heroes; the game does not tell other players' refrains."));
             }
             ImGui::EndTable();
         }
@@ -227,16 +229,8 @@ private:
 
     static void DrawSkill(ImDrawList* draw, SkillID id, ImVec2 a, ImVec2 b, float cell)
     {
-        const auto* data = GW::SkillbarMgr::GetSkillConstantData(id);
-        const ImU32 color = party_window::ProfessionColor(data ? static_cast<uint32_t>(data->profession) : 0);
-        draw->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, b.y - 1), ui::WithAlpha(color, 0.85f), cell * 0.15f);
-        const auto abbrev = game_text::SkillAbbreviation(static_cast<uint32_t>(id));
-        ImFont* font = sdk::Host().font_bold;
-        const float size = std::max(8.0f, cell * 0.45f);
-        ImGui::PushFont(font, size);
-        const ImVec2 ts = ImGui::CalcTextSize(abbrev.c_str());
-        ImGui::PopFont();
-        draw->AddText(font, size, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), IM_COL32(0x10, 0x10, 0x10, 0xFF), abbrev.c_str());
+        const float font_scale = 0.45f * cell / std::max(1.0f, b.y - a.y - 2);
+        skill_icons::Draw(draw, static_cast<uint32_t>(id), ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, b.y - 1), font_scale);
     }
 
     static void UseBond(uint32_t agent_id, SkillID skill)

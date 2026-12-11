@@ -15,7 +15,11 @@ enum class Kind {
     Percent,  // damage reduced by `value` (0..1)
     Armor,    // +`value` armor: damage x 2^(-value/40); not for armor-ignoring damage
     Redirect, // half the damage goes to the caster, who takes `value` less (Life Bond); the party is spared min(half, value)
+    Block,    // stops a whole attack; no damage packet follows, so it is credited when GW shows "Block", never here
 };
+
+// Armor from several skills adds up to at most this; a single bigger bonus still applies in full.
+inline constexpr float kArmorStackCap = 25.0f;
 
 struct Layer {
     Kind kind;

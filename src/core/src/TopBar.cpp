@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -84,7 +85,7 @@ void TopBar::Draw(ModuleManager& modules, bool open)
         return std::pair{pressed, right};
     };
 
-    if (auto [pressed, right] = cell("##settings", "gear", "GWR Tools", "Settings and all modules", false, 0); pressed || right) {
+    if (auto [pressed, right] = cell("##settings", "gear", TR("GWR SAK"), TR("Settings and all modules"), false, 0); pressed || right) {
         OpenSettings();
         clicked_any = true;
     }
@@ -101,15 +102,15 @@ void TopBar::Draw(ModuleManager& modules, bool open)
         const auto error = modules.ErrorFor(m->id);
         const bool paused = modules.IsPaused(*m);
         std::string tooltip;
-        if (!error.empty()) tooltip = "Not loaded: " + error;
-        else if (paused) tooltip = "Paused here (PvP, loading screen or character select)";
+        if (!error.empty()) tooltip = TR("Not loaded: ") + error;
+        else if (paused) tooltip = TR("Paused here (PvP, loading screen or character select)");
         else {
             const bool widget = m->category == Category::Widget;
-            const char* action = state.visible ? (widget ? "hide" : "close") : (widget ? "show" : "open");
-            tooltip = std::format("{} · click to {}, right click for settings", CategoryName(m->category), action);
+            const char* action = state.visible ? (widget ? TR("hide") : TR("close")) : (widget ? TR("show") : TR("open"));
+            tooltip = TRF("{} · click to {}, right click for settings", TR(CategoryName(m->category).data()), action);
         }
         const ImU32 tint = !error.empty() ? ui::color::Error : paused ? ui::color::TextMuted : 0;
-        auto [pressed, right] = cell(m->id.c_str(), m->icon, m->name.c_str(), tooltip.c_str(), state.visible && error.empty(), tint);
+        auto [pressed, right] = cell(m->id.c_str(), m->icon, TR(m->name), tooltip.c_str(), state.visible && error.empty(), tint);
         if (pressed && error.empty()) {
             state.visible = !state.visible;
             modules.MarkProfileDirty();
@@ -121,7 +122,7 @@ void TopBar::Draw(ModuleManager& modules, bool open)
         }
     }
 
-    if (auto [pressed, right] = cell("##close", "close", "Close", "Close the bar (Esc or the hotkey)", false, 0); pressed) SetBarOpen(false);
+    if (auto [pressed, right] = cell("##close", "close", TR("Close"), TR("Close the bar (Esc or the hotkey)"), false, 0); pressed) SetBarOpen(false);
 
     ImGui::End();
     ImGui::PopStyleColor();

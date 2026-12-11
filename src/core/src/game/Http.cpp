@@ -36,7 +36,7 @@ Response Get(const std::wstring& url, unsigned timeout_ms)
         r.error = "invalid url";
         return r;
     }
-    const auto agent = L"GWR-Tools/" + text::Widen(kVersion);
+    const auto agent = L"GWR-SAK/" + text::Widen(kVersion);
     Handle session(WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!session) {
         r.error = std::format("WinHttpOpen failed ({})", GetLastError());

@@ -40,9 +40,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     if (cmd.inject) return gwr::launcher::RunInjectCommand(cmd.pid, cmd.quiet);
 
     // One launcher at a time; a second start brings the first one to the front.
-    const HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GWRToolsLauncher");
+    const HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\GWRSAKLauncher");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (const HWND existing = FindWindowW(L"GWRToolsLauncher", nullptr)) {
+        if (const HWND existing = FindWindowW(L"GWRSAKLauncher", nullptr)) {
             ShowWindow(existing, SW_RESTORE);
             SetForegroundWindow(existing);
         }
@@ -55,8 +55,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
     const auto& placement = saved_profile.launcher.window;
     const RECT saved_rect{placement.x, placement.y, placement.x + placement.width, placement.y + placement.height};
     gwr::launcher::D3D11Window window;
-    if (!window.Create(L"GWR Tools", 1180, 760, placement.width > 0 ? &saved_rect : nullptr, placement.maximized)) {
-        MessageBoxW(nullptr, L"Could not create a Direct3D 11 window.", L"GWR Tools", MB_ICONERROR);
+    if (!window.Create(L"GWR SAK", 1180, 760, placement.width > 0 ? &saved_rect : nullptr, placement.maximized)) {
+        MessageBoxW(nullptr, L"Could not create a Direct3D 11 window.", L"GWR SAK", MB_ICONERROR);
         return 1;
     }
 

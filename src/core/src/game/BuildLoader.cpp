@@ -1,4 +1,5 @@
 #include "BuildLoader.h"
+#include "HeroNicknames.h"
 
 #include <gwr/sdk/ModuleBase.h>
 
@@ -11,11 +12,16 @@
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 
+#include "../modules/BuildLibraryLogic.h"
+#include "../modules/RandomizeLogic.h"
+
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <chrono>
 #include <deque>
 #include <mutex>
+#include <gwr/I18n.h>
 
 namespace gwr::core::build_loader {
 
@@ -45,19 +51,38 @@ const GW::HeroPartyMember* FindMyHero(uint32_t hero_id)
     return nullptr;
 }
 
+// Real attributes are 0..44; ids above (title tracks such as 51-53 that older captures of the
+// skillbar included) make the game refuse the whole template. Rewrites such a code without them.
+std::string Sanitize(const std::string& code)
+{
+    constexpr int kAttributeEnd = 45;
+    const auto t = build_library::ParseTemplate(code);
+    if (!t) return code;
+    const bool bad = std::ranges::any_of(t->attributes, [](const auto& a) { return a.first >= kAttributeEnd; });
+    if (!bad) return code;
+    randomize::Build b;
+    b.primary = t->primary;
+    b.secondary = t->secondary;
+    b.skills = t->skills;
+    for (const auto& a : t->attributes) {
+        if (a.first < kAttributeEnd) b.attributes.push_back(a);
+    }
+    return randomize::TemplateCode(b);
+}
+
 // Returns true when the request is finished (done or given up).
 bool Process(Pending& p)
 {
     const auto& r = p.request;
     if (r.hero_id == 0) {
         if (r.code.empty()) return true;
-        if (!GW::SkillbarMgr::LoadSkillTemplate(r.code.c_str())) sdk::Toast(sdk::LogLevel::Warn, "Could not load build " + r.code);
+        if (!GW::SkillbarMgr::LoadSkillTemplate(Sanitize(r.code).c_str())) sdk::Toast(sdk::LogLevel::Warn, TR("Could not load build ") + r.code);
         return true;
     }
     if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return true;
     if (!p.hero_added) {
         if (!FindMyHero(r.hero_id) && !GW::PartyMgr::AddHero(static_cast<GW::Constants::HeroID>(r.hero_id))) {
-            sdk::Toast(sdk::LogLevel::Warn, std::string("Could not add ") + HeroName(r.hero_id));
+            sdk::Toast(sdk::LogLevel::Warn, std::string(TR("Could not add ")) + HeroName(r.hero_id));
             return true;
         }
         p.hero_added = true;
@@ -66,8 +91,9 @@ bool Process(Pending& p)
     }
     const auto* hero = FindMyHero(r.hero_id);
     if (!hero) return Clock::now() - p.started > std::chrono::milliseconds(1500);
-    if (!r.code.empty()) GW::SkillbarMgr::LoadSkillTemplate(hero->agent_id, r.code.c_str());
+    if (!r.code.empty()) GW::SkillbarMgr::LoadSkillTemplate(hero->agent_id, Sanitize(r.code).c_str());
     if (r.behavior >= 0 && r.behavior <= 2) GW::PartyMgr::SetHeroBehavior(hero->agent_id, static_cast<GW::HeroBehavior>(r.behavior));
+    if (!r.nickname.empty()) hero_nicknames::Set(r.hero_id, r.nickname);
     return true;
 }
 

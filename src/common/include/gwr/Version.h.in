@@ -2,7 +2,8 @@
 
 namespace gwr {
 inline constexpr const char* kVersion = "@PROJECT_VERSION@";
-inline constexpr const char* kProductName = "GWR Tools";
+inline constexpr const char* kProductName = "GWR SAK";
+inline constexpr const char* kProductSubtitle = "Swiss Army Knife for Guild Wars";
 inline constexpr const wchar_t* kCoreDllName = L"gwr_core.dll";
 inline constexpr const wchar_t* kGwcaDllName = L"gwca.dll";
 }

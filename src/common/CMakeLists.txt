@@ -1,5 +1,6 @@
 add_library(gwr_common STATIC
     src/Catalog.cpp
+    src/I18n.cpp
     src/KeyCombo.cpp
     src/KeyNames.cpp
     src/Log.cpp

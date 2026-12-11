@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.30)
 
-project(GWRTools
+project(GWRSAK
     VERSION 0.1.0
-    DESCRIPTION "Modern overlay toolbox for Guild Wars"
+    DESCRIPTION "GWR SAK - Swiss Army Knife for Guild Wars"
     LANGUAGES CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -32,7 +32,7 @@ include(Dependencies)
 
 configure_file(src/common/include/gwr/Version.h.in "${CMAKE_BINARY_DIR}/generated/gwr/Version.h" @ONLY)
 
-foreach(dir IN ITEMS src/common src/sdk src/ui src/launcher src/core plugins/healbot)
+foreach(dir IN ITEMS src/common src/sdk src/ui src/launcher src/core)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/CMakeLists.txt")
         add_subdirectory(${dir})
     endif()

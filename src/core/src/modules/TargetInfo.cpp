@@ -1,7 +1,8 @@
 // Port of GWToolbox++ TargetInfoWindow (MIT): looks up the targeted NPC or object on
-// the Guild Wars Wiki and shows its infobox, skills, drops, armor and notes.
+// the Guild Wars Wiki and shows its infobox, skills (with their Gw.dat icons), drops, armor and notes.
 #include "BuiltinModules.h"
 #include "game/GameText.h"
+#include "game/SkillIcons.h"
 #include "game/WikiCache.h"
 
 #include <gwr/TextUtil.h>
@@ -15,6 +16,7 @@
 #include <imgui.h>
 
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -30,7 +32,7 @@ class TargetInfo final : public sdk::ModuleBase<TargetInfoSettings> {
 public:
     TargetInfo() : ModuleBase("target_info") {}
 
-    void __cdecl Terminate() override { wiki_.Join(); }
+    void __cdecl Terminate() override { wiki_cache::Shared().Join(); }
 
     void __cdecl Draw(bool* visible) override
     {
@@ -40,7 +42,7 @@ public:
         std::string name;
         if (valid) name = game_text::AgentName(target->agent_id, game_text::kEnglish);
         const bool has_name = valid && !name.empty() && name != " ";
-        const wiki_cache::Lookup* info = has_name ? &wiki_.Get(name) : nullptr;
+        const wiki_cache::Lookup* info = has_name ? &wiki_cache::Shared().Get(name) : nullptr;
 
         const auto title = std::format("Target Info - {}###gwr_target_info", info ? info->name : "(no target)");
         ImGui::SetNextWindowSize(ImVec2(380, 300), ImGuiCond_FirstUseEver);
@@ -54,18 +56,18 @@ public:
             return;
         }
         if (!info) {
-            ui::TextSecondary(valid ? "Reading name..." : "Target an NPC or object to look it up on the Guild Wars Wiki.");
+            ui::TextSecondary(valid ? TR("Reading name...") : TR("Target an NPC or object to look it up on the Guild Wars Wiki."));
         }
         else if (info->state == State::Loading) {
-            ui::TextSecondary("Loading wiki page...");
+            ui::TextSecondary(TR("Loading wiki page..."));
         }
         else {
             ImGui::PushFont(sdk::Host().font_bold, ui::kFontSizeTitle);
             ImGui::TextUnformatted(info->name.c_str());
             ImGui::PopFont();
             ImGui::SameLine();
-            if (ImGui::SmallButton("Wiki")) wiki_cache::Open(info->name);
-            if (info->state == State::Failed) ImGui::TextColored(ui::ToVec4(ui::color::Error), "Could not load the wiki: %s", info->error.c_str());
+            if (ImGui::SmallButton(TR("Wiki"))) wiki_cache::Open(info->name);
+            if (info->state == State::Failed) ImGui::TextColored(ui::ToVec4(ui::color::Error), TR("Could not load the wiki: %s"), info->error.c_str());
             else DrawPage(info->page);
         }
         ImGui::End();
@@ -73,8 +75,8 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        if (ImGui::Checkbox("Collapse the window without a target", &settings_.auto_collapse)) RequestSave();
-        ui::TextSecondary("Pages are fetched from wiki.guildwars.com (English names) and cached until the module is reloaded.");
+        if (ImGui::Checkbox(TR("Collapse the window without a target"), &settings_.auto_collapse)) RequestSave();
+        ui::TextSecondary(TR("Pages are fetched from wiki.guildwars.com (English names) and cached until the module is reloaded."));
     }
 
 private:
@@ -85,14 +87,34 @@ private:
         for (const auto& item : items) {
             const auto label = item.detail.empty() ? item.name : item.name + " " + item.detail;
             if (ImGui::Selectable(label.c_str())) wiki_cache::Open(item.name);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open on the wiki");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open on the wiki"));
+        }
+    }
+
+    // Like LinkList, with the skill's icon in front (the wiki names skills in English).
+    static void SkillList(const char* heading, const std::vector<wiki::Entry>& items)
+    {
+        if (items.empty()) return;
+        ImGui::SeparatorText(heading);
+        const float h = ImGui::GetTextLineHeight() * 1.5f;
+        for (const auto& item : items) {
+            ImGui::PushID(&item);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(h, h));
+            if (const uint32_t id = skill_icons::IdByEnglishName(item.name)) skill_icons::Draw(ImGui::GetWindowDrawList(), id, p, ImVec2(p.x + h, p.y + h), 0.4f);
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (h - ImGui::GetTextLineHeight()) / 2);
+            const auto label = item.detail.empty() ? item.name : item.name + " " + item.detail;
+            if (ImGui::Selectable(label.c_str())) wiki_cache::Open(item.name);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open on the wiki"));
+            ImGui::PopID();
         }
     }
 
     static void DrawPage(const wiki::Page& page)
     {
         if (page.Empty()) {
-            ui::TextSecondary("The wiki has no details for this name.");
+            ui::TextSecondary(TR("The wiki has no details for this name."));
             return;
         }
         if (!page.infobox.empty() && ImGui::BeginTable("##infobox", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -105,20 +127,30 @@ private:
             }
             ImGui::EndTable();
         }
-        LinkList("Skills used", page.skills_used);
-        LinkList("Skills offered", page.skills_offered);
-        LinkList("Items dropped", page.items_dropped);
+        SkillList(TR("Skills used"), page.skills_used);
+        SkillList(TR("Skills offered"), page.skills_offered);
+        LinkList(TR("Items dropped"), page.items_dropped);
         if (!page.armor.empty()) {
-            ImGui::SeparatorText("Armor ratings");
-            for (const auto& [type, value] : page.armor) ImGui::BulletText("%s: %s", type.c_str(), value.c_str());
+            ImGui::SeparatorText(TR("Armor ratings"));
+            for (const auto& [type, value] : page.armor) WrappedBullet(type + ": " + value);
         }
         if (!page.notes.empty()) {
-            ImGui::SeparatorText("Notes");
-            for (const auto& n : page.notes) ImGui::BulletText("%s", n.c_str());
+            ImGui::SeparatorText(TR("Notes"));
+            for (const auto& n : page.notes) WrappedBullet(n);
         }
     }
 
-    wiki_cache::Cache wiki_;
+    // ImGui::BulletText never wraps; this keeps long lines inside the window, with
+    // continuation lines indented under the first.
+    static void WrappedBullet(const std::string& text)
+    {
+        ImGui::Bullet();
+        ImGui::SameLine();
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(text.c_str(), text.c_str() + text.size());
+        ImGui::PopTextWrapPos();
+    }
+
     bool was_collapsed_ = false;
 };
 

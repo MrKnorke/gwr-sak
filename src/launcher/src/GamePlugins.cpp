@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::launcher {
 
@@ -38,16 +39,77 @@ std::string GamePluginId(const std::string& file)
     return "gamemod." + text::ToLowerAscii(file);
 }
 
+namespace {
+
+constexpr std::string_view kMinimalusBase = "Minimalus UI";
+constexpr std::string_view kExtensionSuffix = " - GWR Extension";
+constexpr std::string_view kGw2Suffix = " - GW2 Style";
+
+std::string StemOf(const std::string& file)
+{
+    return text::Narrow(std::filesystem::path(text::Widen(file)).stem().wstring());
+}
+
+bool EqualsNoCase(std::string_view a, std::string_view b)
+{
+    return a.size() == b.size() && _strnicmp(a.data(), b.data(), a.size()) == 0;
+}
+
+}
+
+MinimalusPart MinimalusPartOf(const std::string& file)
+{
+    if (KindOf(std::filesystem::path(text::Widen(file))) != GamePluginKind::Texture) return MinimalusPart::None;
+    const auto stem = StemOf(file);
+    if (stem.size() < kMinimalusBase.size() || !EqualsNoCase(std::string_view(stem).substr(0, kMinimalusBase.size()), kMinimalusBase))
+        return MinimalusPart::None;
+    if (stem.size() > kExtensionSuffix.size() && EqualsNoCase(std::string_view(stem).substr(stem.size() - kExtensionSuffix.size()), kExtensionSuffix))
+        return MinimalusPart::Extension;
+    if (stem.size() > kGw2Suffix.size() && EqualsNoCase(std::string_view(stem).substr(stem.size() - kGw2Suffix.size()), kGw2Suffix))
+        return MinimalusPart::Gw2Style;
+    return MinimalusPart::Base;
+}
+
+std::vector<MinimalusStyle> MinimalusStyles()
+{
+    return {
+        {"classic", TR("Minimalus Classic"), TR("The original Minimalus UI.")},
+        {"gwr", TR("Minimalus GWR"), TR("Minimalus UI plus the GWR extension (restyled leftover textures).")},
+        {"gwr-gold", TR("Minimalus GWR Gold"), TR("All three packs: Minimalus UI, GWR extension and the GW2 style.")},
+    };
+}
+
+MinimalusStyle CurrentMinimalusStyle(const Profile& profile)
+{
+    const auto styles = MinimalusStyles();
+    const auto it = std::ranges::find_if(styles, [&](const MinimalusStyle& s) { return profile.launcher.minimalus_style == s.id; });
+    return it != styles.end() ? *it : styles[1];
+}
+
 bool IsGamePluginEnabled(const Profile& profile, const std::string& file)
 {
-    return profile.IsEnabled(GamePluginId(file));
+    const auto part = MinimalusPartOf(file);
+    if (part == MinimalusPart::None) return profile.IsEnabled(GamePluginId(file));
+    if (!profile.IsEnabled(kMinimalusId)) return false;
+    const std::string style = CurrentMinimalusStyle(profile).id;
+    switch (part) {
+    case MinimalusPart::Base: return true;
+    case MinimalusPart::Extension: return style != "classic";
+    default: return style == "gwr-gold";
+    }
 }
 
 std::vector<ModuleInfo> GamePluginModules(const Profile& profile)
 {
     std::vector<ModuleInfo> result;
     std::error_code ec;
+    const GamePlugin* minimalus = nullptr;  // the base pack stands for the combined tile
     for (const auto& p : profile.launcher.game_plugins) {
+        const auto part = MinimalusPartOf(p.file);
+        if (part != MinimalusPart::None) {
+            if (!minimalus || part == MinimalusPart::Base) minimalus = &p;
+            continue;
+        }
         const auto path = GamePluginsDir() / text::Widen(p.file);
         const auto kind = KindOf(path);
         ModuleInfo m;
@@ -58,15 +120,31 @@ std::vector<ModuleInfo> GamePluginModules(const Profile& profile)
         m.builtin = false;
         m.game_mod = true;
         m.default_enabled = true;
-        m.author = IsBundledGamePlugin(p.file) ? "Bundled with GWR Tools" : "GW Launcher plugin";
+        m.author = IsBundledGamePlugin(p.file) ? TR("Bundled with GWR SAK") : TR("GW Launcher plugin");
         m.dll = path;
         m.version = KindLabel(kind);  // shown as "Plugin · Texture mod"
         const auto bytes = std::filesystem::file_size(path, ec);
         const auto size = ec ? std::string{} : std::format(" ({:.1f} MB)", static_cast<double>(bytes) / (1024.0 * 1024.0));
         m.description = kind == GamePluginKind::Texture
-                            ? std::format("Texture mod {}{}, loaded through gMod.dll when Guild Wars is started with Play.", p.file, size)
-                            : std::format("{}{}, loaded into Guild Wars when it is started with Play.", p.file, size);
+                            ? TRF("Texture mod {}{}, loaded through gMod.dll when Guild Wars is started with Play.", p.file, size)
+                            : TRF("{}{}, loaded into Guild Wars when it is started with Play.", p.file, size);
         m.tags = {kind == GamePluginKind::Texture ? "texture" : "dll", "gwlauncher"};
+        result.push_back(std::move(m));
+    }
+    if (minimalus) {
+        ModuleInfo m;
+        m.id = kMinimalusId;
+        m.name = "Minimalus UI";
+        m.icon = "image";
+        m.category = Category::Plugin;
+        m.builtin = false;
+        m.game_mod = true;
+        m.default_enabled = true;
+        m.author = IsBundledGamePlugin(minimalus->file) ? TR("Bundled with GWR SAK") : TR("GW Launcher plugin");
+        m.dll = GamePluginsDir() / text::Widen(minimalus->file);
+        m.version = KindLabel(GamePluginKind::Texture);
+        m.description = TR("Minimalus UI texture mod, loaded through gMod.dll when Guild Wars is started with Play. Pick the style below: Classic, GWR or GWR Gold.");
+        m.tags = {"texture", "gwlauncher", "minimalus"};
         result.push_back(std::move(m));
     }
     return result;
@@ -83,9 +161,9 @@ GamePluginKind KindOf(const std::filesystem::path& file)
 const char* KindLabel(GamePluginKind kind)
 {
     switch (kind) {
-    case GamePluginKind::Texture: return "Texture mod";
+    case GamePluginKind::Texture: return TR("Texture mod");
     case GamePluginKind::Dll: return "DLL";
-    default: return "Unsupported";
+    default: return TR("Unsupported");
     }
 }
 
@@ -134,7 +212,7 @@ ImportReport ImportGamePlugins(const std::vector<std::filesystem::path>& files, 
     for (const auto& src : files) {
         const auto name = text::Narrow(src.filename().wstring());
         if (KindOf(src) == GamePluginKind::Unknown) {
-            report.errors.push_back(name + ": only .tpf, .zip and .dll files are supported");
+            report.errors.push_back(name + TR(": only .tpf, .zip and .dll files are supported"));
             continue;
         }
         const auto dest = IsGMod(src) ? GModDll() : dir / src.filename();
@@ -176,21 +254,6 @@ bool IsBundledGamePlugin(const std::string& file)
 
 namespace {
 
-constexpr std::string_view kExtensionSuffix = " - GWR Extension";
-
-// "Minimalus UI v2.1 - GWR Extension.zip" -> "Minimalus UI v2.1"; empty for other files.
-std::string ExtensionBase(const std::string& file)
-{
-    const auto stem = text::Narrow(std::filesystem::path(text::Widen(file)).stem().wstring());
-    if (stem.size() <= kExtensionSuffix.size() || !stem.ends_with(kExtensionSuffix)) return {};
-    return stem.substr(0, stem.size() - kExtensionSuffix.size());
-}
-
-std::string StemOf(const std::string& file)
-{
-    return text::Narrow(std::filesystem::path(text::Widen(file)).stem().wstring());
-}
-
 // Copies src over dest when dest is missing or differs in size or time stamp.
 bool CopyIfChanged(const std::filesystem::path& src, const std::filesystem::path& dest)
 {
@@ -213,7 +276,6 @@ bool SyncBundledGamePlugins(Profile& profile)
     const auto dir = GamePluginsDir();
     auto& list = profile.launcher.game_plugins;
     bool changed = false;
-    std::vector<std::string> added;
 
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(bundled_dir, ec)) {
@@ -231,24 +293,33 @@ bool SyncBundledGamePlugins(Profile& profile)
         if (it != list.end()) continue;
         list.push_back({name});
         profile.modules[GamePluginId(name)].enabled = false;
-        added.push_back(name);
         changed = true;
     }
 
-    // An extension pack overrides textures of its base pack: gMod keeps the first pack that
-    // supplies a hash, so the extension goes right in front of the base pack and follows its state.
+    // The Minimalus packs became one tile: carry the old per-file switches over once.
+    if (!profile.modules.contains(kMinimalusId)) {
+        auto old_on = [&](MinimalusPart part) {
+            return std::ranges::any_of(list, [&](const GamePlugin& p) { return MinimalusPartOf(p.file) == part && profile.IsEnabled(GamePluginId(p.file)); });
+        };
+        const bool any = old_on(MinimalusPart::Base) || old_on(MinimalusPart::Extension) || old_on(MinimalusPart::Gw2Style);
+        profile.modules[kMinimalusId].enabled = any;
+        profile.launcher.minimalus_style = old_on(MinimalusPart::Gw2Style) ? "gwr-gold" : old_on(MinimalusPart::Extension) ? "gwr" : any ? "classic" : "gwr";
+        changed = true;
+    }
+
+    // A pack in front overrides the textures of those behind it (gMod keeps the first pack that
+    // supplies a hash): GW2 style, then the extension, then the base pack, in the slots they occupy.
+    std::vector<size_t> slots;
     for (size_t i = 0; i < list.size(); ++i) {
-        const auto base = ExtensionBase(list[i].file);
-        if (base.empty()) continue;
-        const auto b = std::ranges::find_if(list, [&](const GamePlugin& p) { return _stricmp(StemOf(p.file).c_str(), base.c_str()) == 0; });
-        if (b == list.end()) continue;
-        const auto base_index = static_cast<size_t>(b - list.begin());
-        if (std::ranges::contains(added, list[i].file) && IsGamePluginEnabled(profile, b->file))
-            profile.modules[GamePluginId(list[i].file)].enabled = true;
-        if (base_index < i) {
-            auto ext = list[i];
-            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
-            list.insert(list.begin() + static_cast<std::ptrdiff_t>(base_index), std::move(ext));
+        if (MinimalusPartOf(list[i].file) != MinimalusPart::None) slots.push_back(i);
+    }
+    auto rank = [](const GamePlugin& p) { return MinimalusPartOf(p.file) == MinimalusPart::Gw2Style ? 0 : MinimalusPartOf(p.file) == MinimalusPart::Extension ? 1 : 2; };
+    std::vector<GamePlugin> ordered;
+    for (const auto i : slots) ordered.push_back(list[i]);
+    std::ranges::stable_sort(ordered, {}, rank);
+    for (size_t k = 0; k < slots.size(); ++k) {
+        if (list[slots[k]].file != ordered[k].file) {
+            list[slots[k]] = ordered[k];
             changed = true;
         }
     }
@@ -290,7 +361,7 @@ InjectResult LaunchGameWithPlugins(const std::filesystem::path& gw_exe, const Pr
     if (!textures.empty() && have_gmod) {
         std::string modlist;
         for (const auto& t : textures) modlist += text::Narrow(t.wstring()) + "\r\n";
-        if (!json::WriteTextFileAtomic(dir / L"modlist.txt", modlist)) return {false, "Could not write modlist.txt"};
+        if (!json::WriteTextFileAtomic(dir / L"modlist.txt", modlist)) return {false, TR("Could not write modlist.txt")};
     }
 
     // Gw.exe expects its Gw.dat next to the working directory.
@@ -300,8 +371,8 @@ InjectResult LaunchGameWithPlugins(const std::filesystem::path& gw_exe, const Pr
     if (!CreateProcessW(gw_exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr,
                         gw_exe.parent_path().c_str(), &si, &pi)) {
         if (GetLastError() == ERROR_ELEVATION_REQUIRED)
-            return {false, "Guild Wars requires administrator rights; start GWR Tools as administrator too."};
-        return {false, "Could not start Guild Wars: " + LastErrorText()};
+            return {false, TR("Guild Wars requires administrator rights; start GWR SAK as administrator too.")};
+        return {false, TR("Could not start Guild Wars: ") + LastErrorText()};
     }
 
     std::vector<std::string> failed;
@@ -319,11 +390,11 @@ InjectResult LaunchGameWithPlugins(const std::filesystem::path& gw_exe, const Pr
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
-    std::string message = "Guild Wars started";
-    if (!textures.empty() && have_gmod) message += std::format(", {} texture mod{}", textures.size(), textures.size() == 1 ? "" : "s");
-    if (!dlls.empty()) message += std::format(", {} dll plugin{}", dlls.size(), dlls.size() == 1 ? "" : "s");
-    if (!textures.empty() && !have_gmod) failed.emplace_back("texture mods skipped: gMod.dll is missing (import it in Plugins)");
-    if (!missing.empty()) failed.push_back(std::format("{} plugin file(s) missing", missing.size()));
+    std::string message = TR("Guild Wars started");
+    if (!textures.empty() && have_gmod) message += TRF(", {} texture mod(s)", textures.size());
+    if (!dlls.empty()) message += TRF(", {} dll plugin(s)", dlls.size());
+    if (!textures.empty() && !have_gmod) failed.emplace_back(TR("texture mods skipped: gMod.dll is missing (import it in Plugins)"));
+    if (!missing.empty()) failed.push_back(TRF("{} plugin file(s) missing", missing.size()));
     for (const auto& f : failed) message += "; " + f;
     return {failed.empty(), message};
 }

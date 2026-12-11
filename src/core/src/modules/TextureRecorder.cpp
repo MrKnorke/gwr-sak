@@ -33,6 +33,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -164,16 +165,16 @@ public:
         if (recording_) DrawRecordingBadge();
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(560, 520), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin("Texture Recorder##gwr", visible)) DrawContent();
+        if (ImGui::Begin(TR("Texture Recorder##gwr"), visible)) DrawContent();
         ImGui::End();
     }
 
     void __cdecl DrawSettings() override
     {
-        ImGui::TextWrapped("Open the window from the bar. Start recording, then look at what you want to mod "
-                           "(works in character select too); hover a texture for its hash, click it to save it.");
-        if (ImGui::SliderInt("Hide smaller than", &settings_.min_size, 1, 256, "%d px")) RequestSave();
-        if (ImGui::SliderFloat("Thumbnail size", &settings_.thumb_size, 32.0f, 160.0f, "%.0f px")) RequestSave();
+        ImGui::TextWrapped(TR("Open the window from the bar. Start recording, then look at what you want to mod "
+                           "(works in character select too); hover a texture for its hash, click it to save it."));
+        if (ImGui::SliderInt(TR("Hide smaller than"), &settings_.min_size, 1, 256, TR("%d px"))) RequestSave();
+        if (ImGui::SliderFloat(TR("Thumbnail size"), &settings_.thumb_size, 32.0f, 160.0f, TR("%.0f px"))) RequestSave();
     }
 
 private:
@@ -236,7 +237,7 @@ private:
     void SetRecording(bool on)
     {
         if (on && !InstallHook()) {
-            sdk::Toast(sdk::LogLevel::Warn, "Texture recorder: Direct3D 9 device not available");
+            sdk::Toast(sdk::LogLevel::Warn, TR("Texture recorder: Direct3D 9 device not available"));
             return;
         }
         recording_ = on;
@@ -292,18 +293,18 @@ private:
     void DrawContent()
     {
         if (recording_) {
-            if (ui::PrimaryButton("Stop recording", "stop")) SetRecording(false);
+            if (ui::PrimaryButton(TR("Stop recording"), "stop")) SetRecording(false);
         }
-        else if (ui::PrimaryButton("Record textures", "play")) {
+        else if (ui::PrimaryButton(TR("Record textures"), "play")) {
             SetRecording(true);
         }
         ImGui::SameLine();
-        if (ui::SecondaryButton("Clear", "trash", ImVec2(0, 0), !captures_.empty())) Clear();
+        if (ui::SecondaryButton(TR("Clear"), "trash", ImVec2(0, 0), !captures_.empty())) Clear();
         ImGui::SameLine();
-        if (ui::SecondaryButton("Open folder", "folder")) ShellExecuteW(nullptr, L"open", OutputDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (ui::SecondaryButton(TR("Open folder"), "folder")) ShellExecuteW(nullptr, L"open", OutputDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 
-        ImGui::TextDisabled("Hashing costs frame rate while recording. Newest first; hover for the hash, click to save as .dds.");
-        ui::SearchBox("##texfilter", &filter_, "Filter by hash or size (e.g. 25DC or 128x64)", ImGui::GetContentRegionAvail().x);
+        ImGui::TextDisabled(TR("Hashing costs frame rate while recording. Newest first; hover for the hash, click to save as .dds."));
+        ui::SearchBox("##texfilter", &filter_, TR("Filter by hash or size (e.g. 25DC or 128x64)"), ImGui::GetContentRegionAvail().x);
 
         std::vector<Capture> shown;
         {
@@ -321,9 +322,9 @@ private:
                 shown.push_back(*it);
             }
         }
-        ImGui::TextDisabled("%zu shown, %zu captured", shown.size(), captures_.size());
+        ImGui::TextDisabled(TR("%zu shown, %zu captured"), shown.size(), captures_.size());
         ImGui::SameLine();
-        ImGui::Checkbox("Hide textures without hash (red)", &hide_unhashable_);
+        ImGui::Checkbox(TR("Hide textures without hash (red)"), &hide_unhashable_);
 
         ImGui::BeginChild("##gallery", ImVec2(0, 0), ImGuiChildFlags_Borders);
         const float thumb = settings_.thumb_size * sdk::Scale();
@@ -369,28 +370,28 @@ private:
             dl->AddRect(cell, ImVec2(cell.x + thumb, cell.y + thumb), ui::color::Accent, 0.0f, 2.0f);
             ImGui::BeginTooltip();
             if (hashed) {
-                ImGui::Text("Hash 0x%08X", c.hash);
+                ImGui::Text(TR("Hash 0x%08X"), c.hash);
                 ImGui::TextDisabled("%ux%u %s", c.width, c.height, texmod::FormatName(c.format));
             }
             else {
-                ImGui::Text("No hash");
+                ImGui::Text(TR("No hash"));
                 ImGui::TextDisabled("%ux%u, %s", c.width, c.height, c.problem.c_str());
             }
             const float big = 256.0f * sdk::Scale();
             const ImVec2 preview = aspect >= 1.0f ? ImVec2(big, big / aspect) : ImVec2(big * aspect, big);
             ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(c.texture))), preview);
-            if (hashed) ImGui::TextDisabled("Click: save %s and copy the hash", texmod::FileName(c.hash).c_str());
+            if (hashed) ImGui::TextDisabled(TR("Click: save %s and copy the hash"), texmod::FileName(c.hash).c_str());
             ImGui::EndTooltip();
         }
         if (clicked && !hashed) {
-            sdk::Toast(sdk::LogLevel::Warn, std::format("No hash: {}", c.problem));
+            sdk::Toast(sdk::LogLevel::Warn, TRF("No hash: {}", c.problem));
         }
         else if (clicked) {
             ImGui::SetClipboardText(std::format("0x{:08X}", c.hash).c_str());
             const bool ok = Save(c);
             sdk::Toast(ok ? sdk::LogLevel::Info : sdk::LogLevel::Warn,
-                       ok ? std::format("Saved {} (hash copied)", texmod::FileName(c.hash))
-                          : std::format("Hash 0x{:08X} copied; the texture could not be saved", c.hash));
+                       ok ? TRF("Saved {} (hash copied)", texmod::FileName(c.hash))
+                          : TRF("Hash 0x{:08X} copied; the texture could not be saved", c.hash));
         }
         ImGui::PopID();
     }

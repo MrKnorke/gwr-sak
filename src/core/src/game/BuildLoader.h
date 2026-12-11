@@ -12,7 +12,8 @@ namespace gwr::core::build_loader {
 struct Request {
     uint32_t hero_id = 0;  // 0 = your own character
     std::string code;      // skill template code, may be empty for heroes
-    int behavior = 1;      // 0 fight, 1 guard, 2 avoid combat
+    int behavior = 1;      // 0 fight, 1 guard, 2 avoid combat, -1 leave as it is
+    std::string nickname;  // set as the hero's nickname once it is loaded (empty = leave)
 };
 
 void LoadPlayer(const std::string& code);

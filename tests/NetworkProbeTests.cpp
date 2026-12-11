@@ -108,3 +108,18 @@ TEST_CASE("wiki boss page lists skills and drops", "[.network]")
     CHECK(has(page.skills_used, "Crippling Slash", "(elite)"));
     CHECK(has(page.items_dropped, "Fenrir's Bastion", "(unique)"));
 }
+
+TEST_CASE("wiki: Fanged Iboga shows Fire and Slashing as weaknesses", "[.network]")
+{
+    const auto r = gwr::core::http::Get(L"https://wiki.guildwars.com/wiki/?search=Fanged_Iboga");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    const auto page = gwr::wiki::Parse(r.body);
+    for (const auto& [k, v] : page.infobox) std::cout << "info: [" << k << "] = [" << v << "]\n";
+    for (const auto& [k, v] : page.armor) std::cout << "armor: [" << k << "] = [" << v << "]\n";
+    const auto weak = gwr::wiki::Weaknesses(page);
+    for (const auto& w : weak) std::cout << "weak: " << w.damage << (w.uncertain ? "?" : "") << '\n';
+    REQUIRE(weak.size() == 2);
+    CHECK(weak[0].damage == "Fire");
+    CHECK(weak[1].damage == "Slashing");
+}

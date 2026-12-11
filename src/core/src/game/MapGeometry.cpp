@@ -8,6 +8,7 @@
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace gwr::core::map_geometry {
@@ -124,6 +125,41 @@ ImU32 KindColor(AgentKind kind)
     case AgentKind::Gadget: return IM_COL32(170, 170, 170, 160);
     }
     return IM_COL32_WHITE;
+}
+
+void DashedPolyline(ImDrawList* d, std::span<const ImVec2> pts, ImU32 col, float thickness)
+{
+    constexpr float kDash = 9.0f, kGap = 6.0f, kPeriod = kDash + kGap;
+    float phase = 0;  // position within the dash pattern at the start of the segment
+    for (size_t i = 1; i < pts.size(); ++i) {
+        const ImVec2 a = pts[i - 1], b = pts[i];
+        const float len = std::hypot(b.x - a.x, b.y - a.y);
+        if (!(len > 0.01f) || !std::isfinite(len)) continue;
+        const ImVec2 dir((b.x - a.x) / len, (b.y - a.y) / len);
+        for (float t = -phase; t < len; t += kPeriod) {
+            const float s = std::max(t, 0.0f), e = std::min(t + kDash, len);
+            if (e > s) d->AddLine(ImVec2(a.x + dir.x * s, a.y + dir.y * s), ImVec2(a.x + dir.x * e, a.y + dir.y * e), col, thickness);
+        }
+        phase = std::fmod(phase + len, kPeriod);
+    }
+}
+
+void DrawBag(ImDrawList* d, ImVec2 c, float size, ImU32 col)
+{
+    const float r = size * 0.36f;                     // the round sack
+    const ImVec2 body(c.x, c.y + size * 0.14f);
+    const ImVec2 neck_l(c.x - size * 0.13f, c.y - size * 0.2f), neck_r(c.x + size * 0.13f, c.y - size * 0.2f);
+    const ImVec2 top_l(c.x - size * 0.24f, c.y - size * 0.46f), top_r(c.x + size * 0.24f, c.y - size * 0.46f);
+    const ImU32 dark = IM_COL32(25, 18, 10, 230);
+    // Outline first, then the fill on top of it.
+    d->AddCircleFilled(body, r + 1.5f, dark, 20);
+    d->AddQuadFilled(ImVec2(top_l.x - 1.5f, top_l.y - 1.5f), ImVec2(top_r.x + 1.5f, top_r.y - 1.5f), ImVec2(neck_r.x + 1.5f, neck_r.y + 2),
+                     ImVec2(neck_l.x - 1.5f, neck_l.y + 2), dark);
+    d->AddCircleFilled(body, r, col, 20);
+    d->AddQuadFilled(top_l, top_r, neck_r, neck_l, col);
+    // The cord tying the neck, and a little shine.
+    d->AddLine(ImVec2(neck_l.x - 1, neck_l.y + 1), ImVec2(neck_r.x + 1, neck_r.y + 1), dark, std::max(1.0f, size * 0.09f));
+    d->AddCircleFilled(ImVec2(body.x - r * 0.38f, body.y - r * 0.3f), std::max(1.0f, r * 0.18f), IM_COL32(255, 255, 255, 110), 8);
 }
 
 }

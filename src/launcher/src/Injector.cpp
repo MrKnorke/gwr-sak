@@ -9,6 +9,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <gwr/I18n.h>
 
 namespace gwr::launcher {
 
@@ -31,7 +32,7 @@ std::string LastError(std::string_view what)
     std::string text = buffer ? text::Narrow(buffer) : std::string{};
     if (buffer) LocalFree(buffer);
     while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == '.')) text.pop_back();
-    return std::format("{} failed ({}): {}", what, code, text);
+    return TRF("{} failed ({}): {}", what, code, text);
 }
 
 HMODULE FindRemoteModule(HANDLE process, const std::wstring& name)
@@ -71,7 +72,7 @@ InjectResult RunRemote(HANDLE process, LPTHREAD_START_ROUTINE routine, void* arg
 {
     UniqueHandle thread(CreateRemoteThread(process, nullptr, 0, routine, argument, 0, nullptr));
     if (!thread) return {false, LastError("CreateRemoteThread")};
-    if (WaitForSingleObject(thread.get(), 15000) != WAIT_OBJECT_0) return {false, "Guild Wars did not respond within 15 seconds"};
+    if (WaitForSingleObject(thread.get(), 15000) != WAIT_OBJECT_0) return {false, TR("Guild Wars did not respond within 15 seconds")};
     GetExitCodeThread(thread.get(), exit_code);
     return {true, {}};
 }
@@ -118,13 +119,13 @@ std::vector<GameProcess> FindGameProcesses(const std::wstring& core_dll_name)
 InjectResult Inject(DWORD pid, const std::filesystem::path& dll)
 {
     std::error_code ec;
-    if (!std::filesystem::exists(dll, ec)) return {false, std::format("{} is missing next to the launcher", text::Narrow(dll.filename().wstring()))};
+    if (!std::filesystem::exists(dll, ec)) return {false, TRF("{} is missing next to the launcher", text::Narrow(dll.filename().wstring()))};
 
     UniqueHandle process(OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
                                          PROCESS_VM_READ,
                                      FALSE, pid));
     if (!process) {
-        if (GetLastError() == ERROR_ACCESS_DENIED) return {false, "Access denied. Guild Wars runs as administrator; start GWR Tools as administrator too."};
+        if (GetLastError() == ERROR_ACCESS_DENIED) return {false, TR("Access denied. Guild Wars runs as administrator; start GWR SAK as administrator too.")};
         return {false, LastError("OpenProcess")};
     }
     return InjectInto(process.get(), dll);
@@ -134,8 +135,8 @@ InjectResult InjectInto(HANDLE process, const std::filesystem::path& dll)
 {
     std::error_code ec;
     const auto name = text::Narrow(dll.filename().wstring());
-    if (!std::filesystem::exists(dll, ec)) return {false, std::format("{} is missing", name)};
-    if (FindRemoteModule(process, dll.filename().wstring())) return {true, "Already running in this client"};
+    if (!std::filesystem::exists(dll, ec)) return {false, TRF("{} is missing", name)};
+    if (FindRemoteModule(process, dll.filename().wstring())) return {true, TR("Already running in this client")};
 
     const std::wstring path = dll.wstring();
     const size_t bytes = (path.size() + 1) * sizeof(wchar_t);
@@ -147,8 +148,8 @@ InjectResult InjectInto(HANDLE process, const std::filesystem::path& dll)
     const auto load_library = reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
     DWORD exit_code = 0;
     if (auto r = RunRemote(process, load_library, remote, &exit_code); !r.ok) return r;
-    if (exit_code == 0) return {false, std::format("Guild Wars could not load {} (blocked by anti-virus, or a dependency is missing)", name)};
-    return {true, "Loaded"};
+    if (exit_code == 0) return {false, TRF("Guild Wars could not load {} (blocked by anti-virus, or a dependency is missing)", name)};
+    return {true, TR("Loaded")};
 }
 
 InjectResult Unload(DWORD pid, const std::filesystem::path& dll)
@@ -156,7 +157,7 @@ InjectResult Unload(DWORD pid, const std::filesystem::path& dll)
     UniqueHandle process(OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_READ, FALSE, pid));
     if (!process) return {false, LastError("OpenProcess")};
     const HMODULE remote_base = FindRemoteModule(process.get(), dll.filename().wstring());
-    if (!remote_base) return {true, "Not loaded"};
+    if (!remote_base) return {true, TR("Not loaded")};
 
     // Resolve the export's offset from a local, non-executed mapping of the same dll.
     const HMODULE local = LoadLibraryExW(dll.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES);
@@ -169,7 +170,7 @@ InjectResult Unload(DWORD pid, const std::filesystem::path& dll)
     DWORD exit_code = 0;
     const auto routine = reinterpret_cast<LPTHREAD_START_ROUTINE>(reinterpret_cast<uintptr_t>(remote_base) + offset);
     if (auto r = RunRemote(process.get(), routine, nullptr, &exit_code); !r.ok) return r;
-    return {true, "Unloaded"};
+    return {true, TR("Unloaded")};
 }
 
 }

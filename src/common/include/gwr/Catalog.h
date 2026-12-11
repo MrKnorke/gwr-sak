@@ -22,7 +22,7 @@ struct ModuleInfo {
     std::string icon;
     Category category = Category::Widget;
     std::vector<std::string> tags;
-    std::string author = "GWR Tools";
+    std::string author = "GWR SAK";
     std::string version;
     bool builtin = true;
     bool default_enabled = false;

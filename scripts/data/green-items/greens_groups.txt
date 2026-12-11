@@ -1,0 +1,544 @@
+0;0.1.2.3;0;X:Charr Bag
+1;4;1;R:Rotwing Recurve Bow
+2.3.4.5.6.7.8.9.10.11.12;5;1;W:The Hammer of Justice
+2.3.4.5.6.7.8.9.10.11.12;6.7;1;W:The Holy Avenger
+2.3.4.5.6.7.8.9.10.11.12;5.7;1;W:The Interdictor
+2.3.4.5.6.7.8.9.10.11.12;8.9;1;W:The Peacekeeper
+2.3.4.5.6.7.8.9.10.11.12;10;1;R:The Adjudicator
+2.3.4.5.6.7.8.9.10.11.12;11.12;1;Mo:Peace|Mo:Harmony
+2.3.4.5.6.7.8.9.10.11.12;13.14.15;1;N:The Soul Reaper
+2.3.4.5.6.7.8.9.10.11.12;16.17;1;Me:The Rapture
+2.3.4.5.6.7.8.9.10.11.12;18;1;E:Firebrand
+2.3.4.5.6.7.8.9.10.11.12;19.20;1;A:Law and Order
+2.3.4.5.6.7.8.9.10.11.12;21;1;Rt:Beacon of the Unseen|Rt:Promise of the Unseen
+2.3.4.5.6.7.8.9.10.11.12;22;1;P:Fanatical Devotion|P:Righteous Fury
+2.3.4.5.6.7.8.9.10.11.12;23.24;1;D:Long Arm of the Law
+13.14;25;0;W:Bartholos' Bulwark|W:Bartholos' Shining Blade|W:Snakebite's Fang|W:Axe of the Firstwatch|W:Langmar's Defender|R:Isaiah's Balance|Mo:Lovisa's Love|N:Bauer's Intimidation|Me:Spectral Wand|E:Toriimo's Torch|A:Alari's Double Blades
+15;26;1;W:Totem Axe
+15;27;1;Me:Forgotten Fan
+16;28;0;Mo:Kepkhet's Refuge
+17;29;0;W:Ogre-Slaying Knife|W:Victo's Battle Axe|W:Victo's Blade|W:Victo's Bulwark|W:Victo's Maul|R:Elswyth's Longbow|R:Elswyth's Recurve Bow|Mo:Wenslauss' Chalice|Mo:Wenslauss' Faith|N:Kole's Gauntlet|N:Kole's Torment|Me:Illyana's Mirror|Me:Illyana's Staff|E:Milius' Eye|E:Milius' Pillar
+18;30;0;W:The Ice Breaker
+18;31;0;N:Frozen Fan
+19;32;0;W:Bludgeoner|W:Thorgall's Shield|W:Thorgall's Stone Smasher
+19;33;0;R:Gargash's Recurve Bow|R:Stinger|R:Thornbeard's Horned Bow
+19;34;0;Mo:The Yakslapper|Mo:Wroth's Holy Rod|Mo:Wroth's Icon
+19;35;0;N:Morgriff's Scepter|N:Morgriff's Staff|N:The Shadestone
+19;36;0;Me:Gorrel's Cane|Me:Gorrel's Staff|Me:The Rockmolder
+19;37;0;E:Flint's Artifact|E:Flint's Fleshcleaver|E:Flint's Wand
+20;38;0;W:Grognar's Blade|W:Grognar's Defender|W:Grognar's Sword
+20;39;0;W:Razorstone|W:Tanzit's Cleaver|W:Tanzit's Defender
+20;40;0;R:Drago's Flatbow|R:Drago's Vampiric Flatbow|R:Stoneherder's Flatbow
+20;41;0;R:Forgerunner|R:Tarnok's Longbow|R:Tarnok's Recurve Bow
+20;42;0;Mo:Brohn's Holy Rod|Mo:Brohn's Staff|Mo:The Stonehart
+20;43;0;Mo:Gordac's Holy Rod|Mo:Gardock's Staff|Mo:The Soulstone
+20;44;0;N:Fleshweaver|N:Gordac's Hook Blood|N:Gordac's Needle
+20;45;0;N:Villnar's Claw|N:Villnar's Glove|N:Villnar's Staff
+20;46;0;Me:Garbok's Cane|Me:Garbok's Chalice|Me:Handsmasher
+20;47;0;Me:Vokur's Cane|Me:Vokur's Chakram|Me:Vokur's Staff
+20;48;0;E:Brimstone Wand|E:Runar's Brimstone Staff|E:The Brimstone
+20;49;0;E:Galigord's Rod|E:Galigord's Stone Scroll|E:Galigord's Stone Staff
+20;50;0;E:The Kindlerock
+21;51;0;W:Malinon's Malign Hammer|W:Malinon's Shield|W:Malinon's Skull Crusher
+21;39;0;W:Razorstone|W:Tanzit's Cleaver|W:Tanzit's Defender
+21;52;0;R:Boulderbeard's Shortbow|R:Graygore's Shortbow|R:Graygore's Zealous Shortbow
+21;40;0;R:Drago's Flatbow|R:Drago's Vampiric Flatbow|R:Stoneherder's Flatbow
+21;42;0;Mo:Brohn's Holy Rod|Mo:Brohn's Staff|Mo:The Stonehart
+21;53;0;N:Bortak's Bone Cesta|N:Bortak's Bone Claw|N:Bortak's Bone Staff
+21;45;0;N:Villnar's Claw|N:Villnar's Glove|N:Villnar's Staff
+21;54;0;Me:Korvald's Cane|Me:Korvald's Chakram|Me:Willcrusher
+21;47;0;Me:Vokur's Cane|Me:Vokur's Chakram|Me:Vokur's Staff
+21;49;0;E:Galigord's Rod|E:Galigord's Stone Scroll|E:Galigord's Stone Staff
+21;50;0;E:Rago's Flame Staff|E:Rago's Flame Wand|E:The Kindlerock
+22;38;0;W:Grognar's Blade|W:Grognar's Defender|W:Grognar's Sword
+22;51;0;W:Malinon's Malign Hammer|W:Malinon's Shield|W:Malinon's Skull Crusher
+22;39;0;W:Razorstone|W:Tanzit's Cleaver|W:Tanzit's Defender
+22;43;0;Mo:Gordac's Holy Rod|Mo:Gardock's Staff|Mo:The Soulstone
+22;55;0;Mo:Ivor's Icon|Mo:Ivor's Smiting Rod|Mo:Ivor's Staff
+22;46;0;Me:Garbok's Cane|Me:Garbok's Chalice|Me:Handsmasher
+22;54;0;Me:Korvald's Cane|Me:Korvald's Chakram|Me:Willcrusher
+22;48;0;E:Brimstone Wand|E:Runar's Brimstone Staff|E:The Brimstone
+22;49;0;E:Galigord's Rod|E:Galigord's Stone Scroll|E:Galigord's Stone Staff
+22;50;0;E:Rago's Flame Staff|E:Rago's Flame Wand|E:The Kindlerock
+23;56;0;W:Deldrimor Axe|W:Deldrimor Maul|W:Deldrimor Sword|W:Deldrimor Shield
+23;57;0;R:Deldrimor Flatbow|R:Deldrimor Hornbow|R:Deldrimor Longbow|R:Deldrimor Recurve Bow|R:Deldrimor Shortbow
+23;58;0;Mo:Deldrimor Scepter|Mo:Deldrimor Focus|Mo:Deldrimor Staff
+23;59;0;N:Deldrimor Scepter|N:Deldrimor Focus|N:Deldrimor Staff
+23;60;0;Me:Deldrimor Scepter|Me:Deldrimor Focus|Me:Deldrimor Staff
+23;61;0;E:Deldrimor Scepter|E:Deldrimor Focus|E:Deldrimor Staff
+23;62;0;A:Deldrimor Blades|A:Deldrimor Daggers|A:Deldrimor Knives
+23;63;0;Rt:Deldrimor Scepter|Rt:Deldrimor Focus|Rt:Deldrimor Staff
+23;64;0;P:Deldrimor Spear|P:Deldrimor Impaler|P:Deldrimor Javelin|P:Deldrimor Shield
+23;65;0;D:Deldrimor Scythe|D:Deldrimor Reaper|D:Deldrimor Shear
+24;66;0;R:Jin's Hornbow
+24;67;0;Mo:Ziinjuu's Sanctuary
+24;68;0;N:Yingko's Claw
+24;69;0;N:The Deathkeeper
+25;70;0;W:Cho Wei's Axe
+25;71;0;W:Cho Wei's Axe
+25;72;0;Mo:Feng's Focus
+25;73;0;A:Pei's Blades
+26;74;0;Me:Sulmeng's Staff
+26;75;0;E:Auri's Wand
+26;76;0;A:Tahkayun's Pincers
+27;77;0;W:Hanjuu's Bludgeoner
+27;78;0;R:Ahvha's Longbow
+27;79;0;E:Sanhan's Staff
+28;80;0;Me:Baozo's Wand
+28;81;0;Rt:Miki's Staff
+28;82;0;Rt:Tin Dao's Staff
+29;83;0;W:Wing's Axe
+29;84;0;Me:The Purifier
+29;85;0;E:Chung's Focus
+29;86;0;A:Kenshi's Butterfly Daggers
+30;87;0;W:Quivering Blade
+30;88;0;Mo:Shen's Censure
+30;89;0;E:Lian's Lantern
+30;90;1;Rt:Tattered Fan
+31;91;0;W:Baubao's Shell
+31;92;0;N:Chan's Greed
+31;93;0;Me:Mina's Gaze
+31;85;0;E:Chung's Focus
+32;94;0;R:Royen's Hornbow
+33;95;0;Mo:Ziinfaun's Belief
+33;96;0;N:Ghial's Staff
+33;97;0;A:Shreader's Talons
+33;98;0;Rt:Orosen's Staff
+34;99;0;Mo:Rien's Sacrifice
+34;100;0;A:Lou's Karambits
+34;101;0;Rt:Cho's Vice
+35;102;0;Rt:Quansong's Focus
+36;103;0;W:Kaolin Blade
+36;104;0;R:Kaolin Longbow
+36;105;0;Mo:Kaolin Protection Staff
+36;106;0;N:Kaolin Accursed Staff
+36;107;0;Me:Kaolin Domination Staff
+36;108;0;E:Kaolin Water Staff
+36;109;0;A:Kaolin Daggers
+36;110;0;Rt:Kaolin Wand
+37;103;0;W:Kaolin Blade
+37;104;0;R:Kaolin Longbow
+37;105;0;Mo:Kaolin Protection Staff
+37;106;0;N:Kaolin Accursed Staff
+37;107;0;Me:Kaolin Domination Staff
+37;108;0;E:Kaolin Water Staff
+38.30.39.35.40.41.42;111;1;W:Conviction|W:The Righteous Hand|W:Judgment
+38.30.39.35.40.41.42;112;1;R:Guidance
+38.30.39.35.40.41.42;113.114.115.116.117;1;Mo:The People's Resolve|N:The People's Resolve|Me:The People's Resolve|E:The People's Resolve|Rt:The People's Resolve
+38.30.39.35.40.41.42;118.113.114.115.116.117;1;Mo:Faith|Mo:The People's Will|N:Faith|N:The People's Will|Me:Faith|Me:The People's Will|E:Faith|E:The People's Will|Rt:Faith|Rt:The People's Will
+38.30.39.35.40.41.42;119;1;A:Resolve
+38.30.39.35.40.41.42;120;1;P:Diligence|P:Aegis of Clarity
+38.30.39.35.40.41.42;121;1;D:Temperance
+43;122;0;W:Imperial Dragon Axe|W:Imperial Dragon Hammer|W:Imperial Dragon Sword|W:Imperial Dragon Shield|R:Imperial Dragon Bow|Mo:Imperial Dragon Focus|Mo:Imperial Dragon Staff|Mo:Imperial Dragon Wand|N:Imperial Dragon Focus|N:Imperial Dragon Staff|N:Imperial Dragon Wand|Me:Imperial Dragon Focus|Me:Imperial Dragon Staff|Me:Imperial Dragon Wand|E:Imperial Dragon Focus|E:Imperial Dragon Staff|E:Imperial Dragon Wand|A:Imperial Dragon Dagger|Rt:Imperial Dragon Focus|Rt:Imperial Dragon Staff|Rt:Imperial Dragon Wand|P:Imperial Dragon Spear|P:Imperial Dragon Shield|D:Imperial Dragon Scythe
+43;123;0;W:Xun Rao's Absolution|W:Xun Rao's Quill|Mo:Ganshu's Record|Mo:Plague-Soaked Stave|Mo:Xun Rao's Justice|N:Claw of the Whispered|N:Plague-Soaked Stave|N:Xun Rao's Justice|Me:Plague-Soaked Stave|Me:Vision of Purity|Me:Shattered Illusion|Me:Xun Rao's Justice|E:Plague-Soaked Stave|E:Unending Night's Grasp|E:Xun Rao's Justice|A:Oroku's Slicers|Rt:Plague-Soaked Stave|Rt:Phoenix's Retribution|Rt:Xun Rao's Justice|P:Bei Chi's Bulwark|D:Xun Rao's Command
+44;124;0;W:Arrahhsh's Aegis
+44;125;0;R:Meynsang's Longbow
+44;126;0;A:Daggers of Xuekao
+45;127;0;R:Ryver's Shortbow
+45;128;0;Me:Milefaun's Staff
+46;129;0;W:The Stonebreaker (hammer)
+46;127;0;R:Ryver's Shortbow
+46;130;0;Mo:Stoneweaver
+46;131;0;N:Kaswa's Gluttony
+46;132;0;N:The Stonereaper
+46;133;0;E:Zarnas' Wrath
+47;134;0;W:Tarnen's Shield
+47;135;0;Mo:Mungri's Flame
+47;136;0;N:Plaguebinder
+47;137;0;Me:Swiftspell's Staff
+47;138;0;E:Tarlok's Flagon
+47;139;0;A:Falaharn's Split Chakrams
+47;140;0;A:Urkal's Kamas
+47;141;0;A:Urkal's Kamas
+47;142;0;Rt:Spiritspeaker
+48;143;0;R:Chkkr's Flatbow
+48;144;0;N:Bazzr's Wail
+48;145;0;Me:Wingstorm
+48;146;0;Rt:The Pain Eater
+48;147;0;Rt:The Skill Eater
+49;148;0;R:Nundak's Recurve Bow
+49;149;0;Mo:Byzzr's Benediction
+49;150;0;N:Rot's Putrescence
+49;151;0;A:Chkkr's Pincers
+49;152;0;Rt:Brightclaw
+50;153;0;W:The Ugly Stick
+50;154;0;W:Vera|Mo:Jayne's Staff
+50;155;0;Mo:The Scar Eater
+50;156;0;Me:The Time Eater
+50;157;0;E:Shatterstone
+50;158;0;A:Everthorn's Chakrams
+50;159;0;Rt:Mossbeard's Wand
+50;160;0;Rt:Spiritgarden's Repose
+51;161;0;W:Strongroot's Shelter
+51;162;0;W:Sunreach's Shield
+51;163;0;R:Inallay's Hornbow
+51;164;0;R:Nandet's Recurve Bow
+51;165;0;N:Konrru's Fervor
+51;166;0;N:Kyril's Fervor
+51;167;0;E:Arbor's Earth Staff
+51;168;0;A:Falaharn's Split Chakrams
+51;110;0;Rt:Kaolin Wand
+52;169;0;W:Ironclaw
+52;170;0;N:The Darkwish
+52;171;0;Me:Deeproot's Sorrow
+52;128;0;Me:Milefaun's Staff
+52;172;0;Me:The Dream Haunter
+52;173;0;E:Bizzr's Fury
+52;174;0;E:The Windcatcher
+52;175;0;A:Darkroot's Daggers
+52;176;0;Rt:Bazzr's Staff
+53;177;0;W:Geoffer's Bulwark
+53;178;0;W:Sskai's Sword
+54;179;0;R:Razortongue's Recurve Bow
+54;180;0;Mo:Ssuns' Staff
+54;181;0;Mo:Stormray
+54;182;0;N:Woe Spreader
+54;183;0;Me:Siska's Staff
+54;184;0;E:Snapjaw's Powerstone
+54;185;0;Rt:Ssyn's Staff
+55;186;0;R:Swiftscale's Shortbow
+55;187;0;N:Woe Spreader
+55;188;0;E:Seacrash's Influence
+55;189;0;A:Ssaresh's Kris Daggers
+56;124;0;W:Arrahhsh's Aegis
+56;190;0;R:Chehbaba's Longbow
+56;191;0;Mo:Hukhrah's Staff
+56;192;0;Rt:Spiriteater
+57;193;0;W:Jacqui's Aegis
+57;194;0;W:Reefclaw's Refuge
+57;195;0;N:Foulfist's Focus
+57;196;0;Me:Mohby's Artifact
+57;197;0;E:Bahnba's Scepter
+57;198;0;E:Whyk's Wand
+57;199;0;A:Razorfang's Claws
+57;200;0;Rt:Soulwhisper's Guardian
+58;201;0;W:Razorfin's Axe
+58;202;0;R:Lorelle's Longbow
+58;203;0;Mo:Incetol's Focus
+58;204;0;N:Milthuran's Staff
+58;205;1;Me:Hanaku's Focus
+58;206;0;Me:Talous' Staff
+58;207;0;E:The Stonebreaker (wand)
+58;208;0;A:Arius' Sai
+58;209;1;A:Ungues of the Oni
+58;210;0;Rt:Vengeance Seeker
+59;211;0;W:Sentasi's Jade Hammer
+59;212;0;R:Razorjaw's Hornbow
+59;213;0;Mo:Miella's Focus
+59;214;0;Mo:Scourgewind's Branch
+59;215;0;N:Sourbeak's Taint
+59;216;0;Me:Kenrii's Sorrow
+59;217;0;E:Amadis' Air Staff
+59;109;0;A:Kaolin Daggers
+59;218;0;Rt:Ritual Lord's Staff
+60;219;0;W:Merki's Gaze
+60;220;0;W:Rajazan's Fervor
+60;221;0;E:Kunvie's Air Staff
+60;222;0;A:Shrouded Oni Daggers
+61;223;0;W:Kai's Sword
+61;224;0;R:Brrne's Recurve Bow
+61;225;0;Mo:Ky's Chalice
+61;226;0;N:Kkraz's Indulgence
+61;227;0;Me:Phi's Wisdom
+61;228;0;E:Koosun's Fire Staff
+61;229;0;A:Onata's Shards
+61;230;0;Rt:Sseer's Wish
+62;223;0;W:Kai's Sword
+62;224;0;R:Brrne's Recurve Bow
+62;225;0;Mo:Ky's Chalice
+62;226;0;N:Kkraz's Indulgence
+62;227;0;Me:Phi's Wisdom
+62;228;0;E:Koosun's Fire Staff
+62;229;0;A:Onata's Shards
+62;230;0;Rt:Sseer's Wish
+63;231;0;W:Dragoncrest Axe|W:Exalted Aegis|W:Gavel of the Nephilim|W:Shiro's Sword
+63;232;0;R:Ironwing Flatbow|R:Ironwing Longbow
+63;233;0;Mo:Straw Effigy|Mo:Wayward Wand
+63;234;0;N:Straw Effigy|N:Wayward Wand
+63;235;0;Me:Straw Effigy|Me:Wayward Wand
+63;236;0;E:Straw Effigy|E:Wayward Wand
+63;237;0;A:Ceremonial Daggers|A:Shiro's Blades
+63;238;0;Rt:Straw Effigy|Rt:Wayward Wand
+63;239;0;P:Ceremonial Spear|P:Exalted Aegis
+63;240;0;D:Draconic Scythe
+64;241;0;W:Kanaxai's Axe|W:Kanaxai's Edge|W:Kanaxai's Mallet
+65;242;0;R:Urgoz's Flatbow|R:Urgoz's Longbow|R:Urgoz's Shortbow
+66;243;0;W:The Rockbreaker
+66;244;0;E:The Stormbringer
+66;245;0;P:Hassin's Shell
+67;246;0;Mo:Keshel's Staff
+67;247;0;Mo:The Lifegiver
+68;248;0;Mo:Kalwameh's Focus
+68;249;0;Me:Rahti's Staff
+68;250;0;D:Behba's Talon
+69;251;0;W:The Windcutter
+69;252;0;W:Lord Onrah's Sword
+69;253;0;E:Modoss' Focus
+69;254;0;D:Haioss' Blessing
+70;255;0;E:Lonolun's Staff
+71;256;0;W:Morrob's Axe
+71;257;0;E:Ajamduk's Staff
+72;258;0;W:Longtooth's Shield
+72;259;0;R:Emeju's Longbow
+72;260;0;N:The Lifedrinker
+73;261;0;W:Enadiz's Defender
+73;262;0;W:Onwan's Aegis
+73;263;0;N:Modti's Depravation
+73;264;0;Me:Chichor's Conundrum
+73;265;0;Rt:Kayin's Focus
+73;266;0;P:Eshau's Spear
+73;267;0;D:Grenth's Grasp (scythe)
+74;268;0;W:Wahli's Blade
+74;269;0;Me:Morolah's Staff
+74;270;0;Rt:Alsin's Walking Stick
+74;271;0;P:Shagu's Anthem
+74;272;0;D:Mhedi's Vow
+75;273;0;W:Chaklin's Axe
+75;274;0;R:Custo's Hornbow
+75;275;0;A:Jeahr's Daggers
+75;276;0;Rt:Podaltur's Fury
+75;277;0;P:Luluh's Spear
+75;278;0;D:Dwayna's Grace
+76;279;0;W:Churrta's Maul
+76;280;0;R:Tundoss' Shortbow
+76;281;0;N:Shelboh's Gaze
+76;282;0;E:Kantoh's Walking Stick
+76;283;0;P:Eye of Argon
+76;284;0;D:Balthazar's Fury
+77;285;0;W:Chor's Axe
+77;286;0;R:Chiggen's Shortbow
+77;287;0;Mo:Chidehkir's Deliverance
+77;288;0;Me:Neoli's Contagion
+77;289;0;E:Bosun's Focus
+77;290;0;A:Lunto's Pincers
+77;291;0;D:Bubahl's Grasp
+77;292;0;D:Melandru's Grip
+78;293;0;W:Sharptooth's Shield
+78;294;0;Me:The Mindclouder
+78;295;0;E:The Skybringer
+78;296;0;D:Lyssa's Bedlam
+78;297;0;D:The Deathbringer
+79;298;0;W:Robah's Axe
+79;299;0;R:Zelnehlun's Longbow
+79;300;0;Mo:Noss' Artifact
+79;301;0;N:Terob's Wand
+79;302;0;N:The Nightbringer
+79;303;0;E:Buhon's Prism
+79;304;0;A:Kaya's Daggers
+80;305;0;R:Benwah's Recurve Bow
+80;306;0;Mo:Chiossen's Wind
+80;307;0;Me:Olunoss' Focus
+80;308;0;E:Korr's Focus
+81;309;0;Mo:Riseh's Wand
+81;310;0;N:Armind's Focus
+81;311;0;N:Sehden's Mark
+81;312;0;E:The Earthturner
+81;313;0;P:Wandalz's Refuge
+81;314;0;D:Sehlon's Vow
+82;315;0;N:Tain's Corruption
+82;316;0;N:Vanahk's Staff
+82;317;0;Me:Makdeh's Focus
+82;318;0;E:Hajok's Prism
+82;319;0;E:Lushivahr's Prism
+82;320;0;D:Suli's Scythe
+83;321;0;W:Chumab's Pride
+83;322;0;Me:Yamesh's Anguish
+83;323;0;A:Jarimiya's Daggers
+83;324;0;Rt:Bohdalz's Fury
+84;325;0;W:Grabthar's Hammer
+84;326;0;R:Bolten's Recurve Bow
+84;327;0;Mo:Sadi's Benediction
+84;328;0;E:Korshek's Scepter
+84;329;0;Rt:Churahm's Wand
+85;330;0;W:Riktund's Maul
+85;331;0;Me:Yammiron's Focus
+85;332;0;P:Briahn's Guidance
+85;333;0;D:Shezel's Reaper
+86;334;0;R:Tenezel's Shortbow
+86;335;0;Mo:Banor's Sacred Branch
+86;336;0;E:Setikor's Scepter
+86;337;0;A:Hanchor's Daggers
+87;338;0;R:Bansheh's Longbow
+87;339;0;Mo:Josinq's Whisper
+87;340;0;E:Kormab's Prism
+87;341;0;P:The Darksong
+88;342;0;N:Marobeh's Chill
+88;343;0;Me:Korrub's Vision
+88;344;0;E:Moteh's Lightning Spire
+88;345;0;P:Kunan's Bastion
+89;346;0;W:Shak-Jarin's Sword
+89;347;0;N:Nehpek's Focus
+89;348;0;P:Pehnsed's Voice
+89;349;0;D:Eshekibeh's Scythe
+90;350;0;R:Tenshek's Shortbow
+90;351;0;Me:Yammirvu's Scepter
+90;352;0;P:Shakor's Spear
+90;353;0;D:Leilon's Vow
+91;354;0;Mo:Hahan's Oath
+91;355;0;N:Mabah's Scepter
+91;356;0;Me:The Mindstealer
+91;357;0;P:Toshau's Spear
+92;358;0;N:Bohdabi's Spire
+92;359;0;E:Hajkor's Flame
+92;360;0;Rt:Alem's Remedy
+92;361;0;D:Vahlen's Vow
+93;362;0;W:Keht's Aegis
+93;363;0;Me:Eshwe's Wand
+93;364;0;E:Shekoss' Staff
+93;365;0;A:Ardeh's Daggers
+93;366;0;P:Arneh's Fury
+94;367;0;R:Koahm's Flatbow
+94;368;0;R:Saushali's Recurve Bow
+94;369;0;R:Uhiwi's Shortbow
+94;370;0;Mo:Dunshek's Purifier
+95;371;0;R:Vah's Hornbow
+95;372;0;Mo:Amiresh's Piety
+95;373;0;Me:Shelkeh's Hex Eater
+95;374;0;P:Churkeh's Defiance
+96;375;0;N:Fondalz's Artifact
+96;376;0;E:Droajam's Storm
+96;377;0;E:Mekir's Prism
+96;378;0;Rt:Nehjab's Thirst
+97;379;0;R:Deatheater Longbow
+97;380;0;Mo:Hamlen's Artifact
+97;381;0;Me:Rual's Focus
+97;382;0;P:Tureksin's Spear
+98;383;0;Mo:Ajamahn's Artifact
+98;384;0;N:Wioli's Artifact
+98;385;0;A:Achor's Daggers
+98;386;0;Rt:Jedeh's Artifact
+99;387;0;Me:Demented Artifact
+99;388;0;A:Chimor's Daggers
+99;389;0;A:Faveo's Daggers
+99;390;0;P:Oathbound Spear
+99;391;0;D:Terror Scythe
+100;392;0;W:Saevio's Maul
+100;393;0;R:Bearer's Longbow
+100;394;0;Mo:Deceitful Scepter
+100;395;0;Me:Staff of Despair
+100;396;0;D:Fahralon's Scythe
+101;397;0;R:Seedborn Flatbow
+101;398;0;Mo:Ferverborn Staff
+101;399;0;E:Stormborn Artifact
+101;400;0;P:Shrieking Spear
+102;401;0;N:Vulnero's Curse
+102;402;0;Me:Wieshur's Inspiration
+102;403;0;E:Exuro's Will
+102;404;0;Rt:Hautoh's Ambition
+102;405;0;Rt:Shakahm's Striker
+103;406;0;W:Reaper's Blade
+103;407;0;Mo:Topo's Promise
+103;408;0;N:Gloomy Artifact
+103;409;0;A:Ravaging Daggers
+103;410;0;Rt:Staff of Ruin
+104;411;0;W:Forgotten Axe|W:Forgotten Shield|W:Forgotten Hammer|W:Forgotten Sword
+104;412;0;R:Forgotten Flatbow|R:Forgotten Hornbow|R:Forgotten Longbow|R:Forgotten Recurve Bow|R:Forgotten Shortbow
+104;413;0;Mo:Golden Boar Scepter|Mo:Staff of the Forgotten
+104;414;0;N:Golden Boar Scepter|N:Staff of the Forgotten
+104;415;0;Me:Golden Boar Scepter|Me:Staff of the Forgotten
+104;416;0;E:Golden Boar Scepter|E:Staff of the Forgotten
+104;417;0;A:Split Chakrams of the Forgotten|A:Talons of the Forgotten|A:Ungues of the Forgotten
+104;418;0;Rt:Golden Boar Scepter|Rt:Staff of the Forgotten
+104;419;0;P:Courage of the Forgotten|P:Forgotten Shield|P:Prayer of the Forgotten|P:Spirit of the Forgotten
+104;420;0;D:Claw of the Forgotten|D:Eyes of the Forgotten|D:Hand of the Forgotten
+105;421;0;R:Johon's Longbow
+105;422;0;E:Elsnil's Frigidheart
+106;423;0;W:Baglorag's Maul
+106;424;0;P:Fenrir's Bastion
+107;425;0;W:The Stonebreaker (axe)
+107;426;0;W:Silver Edge
+107;427;0;R:Koren's Hornbow
+107;428;0;Me:Earthbound Staff
+107;429;0;D:Myish's Scythe
+108;430;0;Mo:Nifling's Staff
+108;431;0;E:The Brainfreezer
+108;432;0;D:Asterius' Scythe
+109;433;1;R:Keiran's Bow (Rotwing)
+110;434;0;W:Jormungand's Thunder
+110;435;0;N:Avarr's Scepter
+110;436;0;E:Edielh's Focus
+110;437;0;E:Whiteout's Focus
+111;438;0;W:Lissah's Edge
+111;439;0;E:Lord Glacius' Staff
+111;440;0;D:Taameh's Scythe
+112;441;0;Mo:Chaelse's Staff
+112;442;0;E:The Thundermaw
+113;443;0;W:Rocktail's Stinger
+113;444;0;W:Hodat's Maul
+113;445;0;Mo:The Wingshielder
+113;446;0;E:Drikard's Rod
+114;447;0;W:Cobleri's Hammer
+114;448;0;W:Shons' Reaver
+114;449;0;N:The Bloodburner
+114;450;0;Me:The Trickster
+114;451;0;E:Blisterbark's Staff
+114;452;0;E:Iceblood's Warstaff
+114;453;0;Rt:Fozzy's Staff
+115;454;0;R:Petraj's Recurve Bow
+115;455;0;Mo:Kaykitt's Focus
+115;456;0;Me:Wilderm's Wand
+116;457;0;Mo:Flannuss' Rod
+116;458;0;Me:Alitta's Focus
+117;459;0;Me:Kemil's Scepter
+117;460;0;A:Pywatt's Talons
+117;461;0;Rt:Staff of the Wanderer
+118;462;0;W:Byndliss' Reaver
+118;463;0;W:The Bonehewer
+118;464;0;R:Ashlyn's Shortbow
+118;465;0;N:Bredyss' Staff
+118;466;0;Me:The Mindsquall
+119;467;0;R:Destructive Hornbow
+119;468;0;R:Nooseknitter's Flatbow
+119;469;0;E:Joffs' Focus
+119;470;0;A:Claws of the Broodmother
+120;471;0;W:Mobrin's Blade
+120;472;0;Me:The Skullflayer
+120;473;0;D:Brynn's Scythe
+121;474;0;W:Destructive Blade|W:Destructive Shield|N:Destructive Focus
+122;475;0;E:Antiquated Rod|E:Antiquated Focus|E:Antiquated Staff
+123;476;0;W:Axe of the Kinslayer|W:Maul of the Kinslayer|W:Sword of the Kinslayer|W:Shield of the Kinslayer|R:Bow of the Kinslayer|Mo:Scepter of the Kinslayer|Mo:Heart of the Kinslayer|N:Staff of the Kinslayer|A:Claws of the Kinslayer|P:Spear of the Kinslayer|D:Scythe of the Kinslayer
+124;477;0;W:Grelk's Hammer
+124;478;0;W:Havok's Maul|W:Havok's Shield|D:The Soulwailer
+125;479;0;R:Arachni's Longbow|N:Arachni's Staff|D:Arachni's Scythe
+125;480;0;E:Lok's Scepter
+125;481;0;P:The Matriarch's Stinger
+126;482.483;0;W:Ettin Club
+126;484;0;W:Eldritch Sword|W:Eldritch Maul|Mo:Eldritch Staff
+126;485;0;E:Crystal Focus
+127;486;0;Me:Bogroot Rod|Rt:Bogroot Staff|Rt:Bogroot Focus
+128;487;0;E:Ilsundur's Staff|E:Ilsundur's Focus|E:Ilsundur's Rod
+129;488;0;W:Murakai's Reaver|W:Murakai's Maul|W:Murakai's Blade
+129;489;0;W:Aegis of the Condemned|P:Shield of the Condemned|P:Bastion of the Condemned
+129;490;0;N:Focus of the Master
+129;491;0;N:Scepter of the Keeper
+129;492;0;Me:The Magekiller
+129;493;0;P:Jadam's Spear
+130;494;0;W:Cyndr's Edge|E:Magmus' Staff|E:Cyndr's Heart|P:Cyndr's Aegis
+130;495;0;Mo:The Skinflayer
+130;496;0;N:Jacado's Staff
+130;497;0;P:Erasklion's Spear
+131;498;0;W:Crystal Core Maul
+131;499;0;Rt:Oola's Wand|Rt:Oola's Focus|Rt:Oola's Staff
+132;500;0;E:Prismatic Staff|E:Prismatic Rod|E:Prismatic Focus
+132;501;0;E:Gloop's Focus
+132;502;0;D:Bonecage Scythe
+133;503;0;W:Hidesplitter's Shield|Mo:The Maneater|A:Hidesplitter's Daggers|P:Hidesplitter's Spear
+133;504;0;R:Korg's Recurve Bow
+133;505;0;N:The Flesheater
+134;506;0;N:Fendi's Staff|N:Fendi's Rod|N:Fendi's Focus
+135;507;0;W:Durgon's Maul
+135;508;0;R:Xalnax's Destiny
+135;509;0;N:Zoldark's Staff|N:Zoldark's Rod|N:Zoldark's Focus
+135;510;0;N:Bellok's Staff
+135;511;0;Me:Kurg's Focus
+136;512;0;W:Axe of the Hierophant|W:Shield of the Hierophant|W:Blade of the Hierophant|W:Maul of the Hierophant|R:Bow of the Hierophant|N:Scepter of the Hierophant|N:Focus of the Hierophant|N:Staff of the Hierophant|A:Daggers of the Hierophant|P:Spear of the Hierophant|D:Scythe of the Hierophant
+137;513;0;W:Droknar's Axe|W:Droknar's Maul|W:Droknar's Sword|W:Droknar's Tactics Shield|W:Droknar's Strength Shield
+137;514;0;R:Droknar's Flatbow|R:Droknar's Hornbow|R:Droknar's Longbow|R:Droknar's Recurve Bow|R:Droknar's Shortbow
+137;515;0;Mo:Droknar's Divine Scepter|Mo:Droknar's Healing Scepter|Mo:Droknar's Protection Scepter|Mo:Droknar's Smiting Scepter|Mo:Droknar's Divine Focus|Mo:Droknar's Healing Focus|Mo:Droknar's Protection Focus|Mo:Droknar's Smiting Focus|Mo:Droknar's Divine Staff|Mo:Droknar's Healing Staff|Mo:Droknar's Protection Staff|Mo:Droknar's Smiting Staff
+137;516;0;N:Droknar's Blood Scepter|N:Droknar's Curses Scepter|N:Droknar's Death Scepter|N:Droknar's Soul Reaping Scepter|N:Droknar's Blood Focus|N:Droknar's Curses Focus|N:Droknar's Death Focus|N:Droknar's Soul Reaping Focus|N:Droknar's Blood Staff|N:Droknar's Curses Staff|N:Droknar's Death Staff|N:Droknar's Soul Reaping Staff
+137;517;0;Me:Droknar's Domination Scepter|Me:Droknar's Fast Casting Scepter|Me:Droknar's Illusion Scepter|Me:Droknar's Inspiration Scepter|Me:Droknar's Domination Focus|Me:Droknar's Fast Casting Focus|Me:Droknar's Illusion Focus|Me:Droknar's Inspiration Focus|Me:Droknar's Domination Staff|Me:Droknar's Fast Casting Staff|Me:Droknar's Illusion Staff|Me:Droknar's Inspiration Staff
+137;518;0;E:Droknar's Air Scepter|E:Droknar's Earth Scepter|E:Droknar's Energy Storage Scepter|E:Droknar's Fire Scepter|E:Droknar's Water Scepter|E:Droknar's Air Focus|E:Droknar's Earth Focus|E:Droknar's Energy Storage Focus|E:Droknar's Fire Focus|E:Droknar's Water Focus|E:Droknar's Air Staff|E:Droknar's Earth Staff|E:Droknar's Energy Storage Staff|E:Droknar's Fire Staff|E:Droknar's Water Staff
+137;519;0;A:Droknar's Blades|A:Droknar's Daggers|A:Droknar's Knives
+137;520;0;Rt:Droknar's Communing Scepter|Rt:Droknar's Spawning Scepter|Rt:Droknar's Restoration Scepter|Rt:Droknar's Channeling Scepter|Rt:Droknar's Communing Focus|Rt:Droknar's Spawning Focus|Rt:Droknar's Restoration Focus|Rt:Droknar's Channeling Focus|Rt:Droknar's Communing Staff|Rt:Droknar's Spawning Staff|Rt:Droknar's Restoration Staff|Rt:Droknar's Channeling Staff
+137;521;0;P:Droknar's Spear|P:Droknar's Courage|P:Droknar's Strength|P:Droknar's Motivation Shield|P:Droknar's Command Shield
+137;522;0;D:Droknar's Scythe|D:Droknar's Reaper|D:Droknar's Edge

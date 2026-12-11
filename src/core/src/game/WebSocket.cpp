@@ -84,7 +84,7 @@ void WebSocket::Run(std::wstring url)
     if (!WinHttpCrackUrl(http_url.c_str(), 0, 0, &parts)) return fail("invalid url");
     const std::wstring full_path = std::wstring(path) + extra;
 
-    const auto agent = L"GWR-Tools/" + text::Widen(kVersion);
+    const auto agent = L"GWR-SAK/" + text::Widen(kVersion);
     HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     HINTERNET connect = session ? WinHttpConnect(session, host, parts.nPort, 0) : nullptr;
     const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;

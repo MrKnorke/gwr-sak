@@ -28,12 +28,24 @@ const Lookup& Cache::Get(const std::string& name)
     return *slot;
 }
 
+const Lookup* Cache::Find(const std::string& name) const
+{
+    const auto it = lookups_.find(name);
+    return it == lookups_.end() ? nullptr : it->second.get();
+}
+
 void Cache::Join()
 {
     for (auto& t : workers_) {
         if (t.joinable()) t.join();
     }
     workers_.clear();
+}
+
+Cache& Shared()
+{
+    static Cache cache;
+    return cache;
 }
 
 std::wstring Url(const std::string& term)

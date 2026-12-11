@@ -140,6 +140,11 @@ void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size
     else if (name == "play") {
         p.PolyFill({{8, 5}, {19, 12}, {8, 19}});
     }
+    else if (name == "skip") {
+        p.PolyFill({{4, 5}, {12, 12}, {4, 19}});
+        p.PolyFill({{11, 5}, {19, 12}, {11, 19}});
+        p.RectFill(18, 5, 21, 19, 1);
+    }
     else if (name == "pause") {
         p.RectFill(7, 5, 10.5f, 19, 1);
         p.RectFill(13.5f, 5, 17, 19, 1);
@@ -192,9 +197,38 @@ void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size
         p.Line(12, 9.5f, 12, 14);
         p.Disc(12, 17, 1.1f);
     }
+    else if (name == "exclamation") {
+        p.Line(12, 4, 12, 14.5f);
+        p.Disc(12, 19, 1.4f);
+    }
     else if (name == "user") {
         p.Circle(12, 8, 4);
         p.Arc(12, 21, 8, 200, 340);
+    }
+    else if (name == "user-plus" || name == "user-minus") {
+        p.Circle(9.5f, 8, 3.8f);
+        p.Arc(9.5f, 21, 7.5f, 200, 340);
+        p.Line(16.5f, 10.5f, 22, 10.5f);
+        if (name == "user-plus") p.Line(19.25f, 7.75f, 19.25f, 13.25f);
+    }
+    else if (name == "ban") {
+        p.Circle(12, 12, 8.5f);
+        p.Line(6, 6, 18, 18);
+    }
+    else if (name == "send") {
+        p.Poly({{3, 11}, {21, 3}, {13.5f, 21}, {11, 13}}, true);
+        p.Line(11, 13, 21, 3);
+    }
+    else if (name == "arrow-left") {
+        p.Line(20, 12, 4.5f, 12);
+        p.Poly({{10.5f, 6}, {4.5f, 12}, {10.5f, 18}});
+    }
+    else if (name == "panel-collapse" || name == "panel-expand") {
+        // Window with a side bar; the chevron points where the panel goes.
+        p.Rect(3.5f, 4.5f, 20.5f, 19.5f);
+        p.Line(9, 4.5f, 9, 19.5f);
+        if (name == "panel-collapse") p.Poly({{16.5f, 8.5f}, {13, 12}, {16.5f, 15.5f}});
+        else p.Poly({{13, 8.5f}, {16.5f, 12}, {13, 15.5f}});
     }
     else if (name == "save") {
         p.Poly({{4, 4}, {17, 4}, {20, 7}, {20, 20}, {4, 20}}, true);
@@ -309,6 +343,19 @@ void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size
         p.Line(12, 12, 18.5f, 5.5f);
         p.Disc(15.5f, 14.5f, 1.3f);
     }
+    else if (name == "server") {
+        p.Rect(4, 3.5f, 20, 10.5f, 1.5f);
+        p.Rect(4, 13.5f, 20, 20.5f, 1.5f);
+        p.Disc(7.5f, 7, 1);
+        p.Disc(7.5f, 17, 1);
+        p.Line(11.5f, 7, 16.5f, 7);
+        p.Line(11.5f, 17, 16.5f, 17);
+    }
+    else if (name == "history") {
+        p.Arc(12, 12, 8.5f, -150, 160);
+        p.Poly({{4.1f, 4.8f}, {4.6f, 7.75f}, {7.4f, 6.7f}});
+        p.Poly({{12, 7.5f}, {12, 12}, {15, 14}});
+    }
     else if (name == "compass") {
         p.Circle(12, 12, 9);
         p.PolyFill({{12, 5.5f}, {14.2f, 12}, {9.8f, 12}});
@@ -338,6 +385,14 @@ void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size
         p.Poly({{3.5f, 8}, {12, 4}, {20.5f, 8}, {20.5f, 17}, {12, 21}, {3.5f, 17}}, true);
         p.Poly({{3.5f, 8}, {12, 12}, {20.5f, 8}});
         p.Line(12, 12, 12, 21);
+    }
+    else if (name == "arrow-down") {
+        p.Line(12, 4, 12, 20);
+        p.Poly({{6, 14}, {12, 20}, {18, 14}});
+    }
+    else if (name == "arrow-up") {
+        p.Line(12, 20, 12, 4);
+        p.Poly({{6, 10}, {12, 4}, {18, 10}});
     }
     else {
         p.Poly({{4, 8}, {9, 8}, {9, 6}, {11, 4}, {13, 6}, {13, 8}, {18, 8}, {18, 12}, {20, 12}, {21.5f, 14}, {20, 16}, {18, 16},

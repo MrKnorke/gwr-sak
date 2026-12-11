@@ -1,6 +1,10 @@
 #include "GameUtil.h"
 
+#include <gwr/TextUtil.h>
+#include <gwr/sdk/ModuleBase.h>
+
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Player.h>
 #include <GWCA/Managers/ChatMgr.h>
@@ -19,7 +23,7 @@ namespace gwr::core::game_util {
 
 namespace {
 struct QueuedChat {
-    char channel;
+    char channel = 0;
     std::wstring message;
 };
 std::mutex g_chat_mutex;
@@ -47,7 +51,12 @@ std::vector<uint32_t> PartyAgentIds(bool allies)
     if (info->henchmen.valid()) {
         for (const auto& hench : info->henchmen) add(hench.agent_id);
     }
-    if (allies && info->others.valid()) {
+    if (!allies) return ids;
+    // Pets (own and heroes') are not in PartyInfo::others; the world context lists them.
+    if (const auto* world = GW::GetWorldContext(); world && world->pets.valid()) {
+        for (const auto& pet : world->pets) add(pet.agent_id);
+    }
+    if (info->others.valid()) {
         for (const auto id : info->others) add(id);
     }
     return ids;
@@ -62,18 +71,25 @@ void QueueChat(char channel, std::wstring message)
 
 void Tick()
 {
-    std::scoped_lock lock(g_chat_mutex);
-    if (g_chat.empty()) return;
-    if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
-        g_chat.clear();
-        return;
+    QueuedChat next;
+    {
+        std::scoped_lock lock(g_chat_mutex);
+        if (g_chat.empty()) return;
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
+            g_chat.clear();
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now < g_next_chat) return;
+        next = std::move(g_chat.front());
+        g_chat.pop_front();
+        g_next_chat = now + kChatGap;
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (now < g_next_chat) return;
-    const auto next = std::move(g_chat.front());
-    g_chat.pop_front();
-    GW::Chat::SendChat(next.channel, next.message.c_str());
-    g_next_chat = now + kChatGap;
+    // Sent without the lock: a slash command runs its handler right here, and handlers
+    // such as /ping queue chat themselves.
+    if (!GW::Chat::SendChat(next.channel, next.message.c_str())) {
+        sdk::Log(sdk::LogLevel::Warn, "chat", "could not send {}{}", next.channel, text::Narrow(next.message));
+    }
 }
 
 float Distance(float ax, float ay, float bx, float by)

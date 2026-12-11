@@ -37,14 +37,39 @@ TEST_CASE("percent reduction")
 
 TEST_CASE("armor: +40 halves damage, not for armor-ignoring damage")
 {
-    const std::vector<Layer> l{{Kind::Armor, 24}, {Kind::Armor, 16}};
+    const std::vector<Layer> l{{Kind::Armor, 40}};
     const auto r = Unmitigate(50, 500, true, l, std::nullopt);
     CHECK(r.raw == Approx(100));
-    CHECK(r.prevented[0] == Approx(30));
-    CHECK(r.prevented[1] == Approx(20));
+    CHECK(r.prevented[0] == Approx(50));
     const auto ignoring = Unmitigate(50, 500, false, l, std::nullopt);
     CHECK(ignoring.raw == Approx(50));
     CHECK(ignoring.prevented[0] == 0);
+}
+
+TEST_CASE("armor from several skills stacks only to +25, shared by their armor")
+{
+    const std::vector<Layer> l{{Kind::Armor, 24}, {Kind::Armor, 16}};
+    const float seen = 50 * std::exp2(-25 / 40.0f);
+    const auto r = Unmitigate(seen, 500, true, l, std::nullopt);
+    CHECK(r.raw == Approx(50));
+    CHECK(r.prevented[0] == Approx((50 - seen) * 0.6f));
+    CHECK(r.prevented[1] == Approx((50 - seen) * 0.4f));
+    CHECK(Mitigate(50, 500, true, l) == Approx(seen));
+}
+
+TEST_CASE("a single armor bonus above the stack cap applies in full")
+{
+    const std::vector<Layer> l{{Kind::Armor, 60}, {Kind::Armor, 20}};
+    CHECK(Mitigate(100, 500, true, l) == Approx(100 * std::exp2(-60 / 40.0f)));
+}
+
+TEST_CASE("block layers do not change a hit that came through")
+{
+    const std::vector<Layer> l{{Kind::Block, 0}, {Kind::Flat, 10}};
+    const auto r = Unmitigate(40, 500, true, l, std::nullopt);
+    CHECK(r.prevented[0] == 0);
+    CHECK(r.prevented[1] == Approx(10));
+    CHECK(Mitigate(50, 500, true, l) == Approx(40));
 }
 
 TEST_CASE("cap below the limit prevents nothing")

@@ -7,7 +7,7 @@
 namespace gwr::core::game_util {
 
 // Agent ids in party window order: each player followed by their heroes, then
-// henchmen; with allies=true also allies, minions and pets ("others").
+// henchmen; with allies=true also pets, allies and minions.
 std::vector<uint32_t> PartyAgentIds(bool allies = false);
 
 // Chat messages leave one by one with a short gap, like GWToolbox, so the game's

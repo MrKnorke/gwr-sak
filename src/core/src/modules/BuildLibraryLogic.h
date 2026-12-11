@@ -1,0 +1,138 @@
+#pragma once
+
+// Game-independent part of the Build Library module: reads the skill template folder of
+// the game (Documents\Guild Wars\Templates\Skills) and keeps extra info per build
+// (PvE/PvP/Hero flags, favorite/meta/testing, note) in one "_gwr_meta.json" per folder.
+// The build files themselves stay exactly as the game writes them (<name>.txt holding
+// the template code).
+//
+// Professions are numbered like GW::Constants::Profession: 0 none, 1 Warrior ... 10 Dervish.
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gwr::build_library {
+
+inline constexpr const char* kMetaFileName = "_gwr_meta.json";
+
+enum Flag : uint8_t { kPvE = 1, kPvP = 2, kHero = 4 };
+enum Status : uint8_t { kFavorite = 1, kMeta = 2, kTesting = 4 };
+
+struct TemplateHeader {
+    int primary = 0;
+    int secondary = 0;
+};
+
+// Reads type, version and professions from the start of a skill template code
+// (no game needed). Empty when it is no skill template.
+std::optional<TemplateHeader> ParseTemplateHeader(std::string_view code);
+
+struct Template {
+    int primary = 0;
+    int secondary = 0;
+    std::array<uint32_t, 8> skills{};  // 0 = empty slot
+    std::vector<std::pair<int, int>> attributes;  // attribute id, rank
+};
+
+// Full decode of a skill template code without the game (header, attributes skipped, 8 skills).
+std::optional<Template> ParseTemplate(std::string_view code);
+
+struct Build {
+    std::string name;  // file name without ".txt"
+    std::string file;  // file name with ".txt"
+    std::string code;
+    int primary = 0;
+    int secondary = 0;
+    bool valid = false;  // code is a skill template
+    std::array<uint32_t, 8> skills{};
+    std::vector<std::pair<int, int>> attributes;  // attribute id, rank
+    uint8_t flags = 0;
+    uint8_t status = 0;
+    std::string note;
+    std::string hero_nickname;  // set as the hero's nickname when the build is loaded to a hero
+};
+
+struct Folder {
+    std::string name;
+    std::filesystem::path path;
+    std::vector<Folder> folders;
+    std::vector<Build> builds;
+};
+
+// What the filter bar selects. Within a group any choice matches, all groups must match.
+struct Filter {
+    uint32_t main_mask = 0;    // bit per profession 1..10, 0 = any
+    uint32_t second_mask = 0;  // bit per profession 0..10 (bit 0: no secondary), 0 = any
+    uint8_t flags = 0;         // Flag bits, 0 = any
+    uint8_t status = 0;        // Status bits, 0 = any
+    std::string text;          // part of the build name or of one of its skill names (case-insensitive)
+
+    [[nodiscard]] bool Active() const { return main_mask || second_mask || flags || status || !text.empty(); }
+};
+
+// Lowercase skill name for an ID (empty when unknown); lets the text filter find skills.
+using SkillNames = std::function<std::string_view(uint32_t)>;
+
+bool Matches(const Build& build, const Filter& filter, const SkillNames& skill_names = {});
+// Builds matching the filter in this folder and everything below it.
+int CountMatches(const Folder& folder, const Filter& filter, const SkillNames& skill_names = {});
+int CountBuilds(const Folder& folder);
+
+struct Result {
+    bool ok = true;
+    std::string error;
+};
+
+// Characters Windows does not allow in file names are replaced; empty if nothing is left.
+std::string SanitizeName(std::string_view name);
+// Root itself or below it (after normalizing "..").
+bool IsInside(const std::filesystem::path& root, const std::filesystem::path& path);
+
+std::filesystem::path FromUtf8(std::string_view text);
+std::string ToUtf8(const std::filesystem::path& path);
+
+class Library {
+public:
+    // Removes a file; the module swaps in the recycle bin.
+    using Remover = std::function<bool(const std::filesystem::path&)>;
+
+    void SetRemover(Remover remover) { remover_ = std::move(remover); }
+
+    // Reads the whole tree below `root` (builds, meta files). Missing root gives an empty tree.
+    void Scan(const std::filesystem::path& root);
+
+    [[nodiscard]] const std::filesystem::path& Root() const { return root_; }
+    [[nodiscard]] const Folder& Tree() const { return tree_; }
+    [[nodiscard]] Folder* FindFolder(const std::filesystem::path& path);
+    [[nodiscard]] const Folder* FindFolder(const std::filesystem::path& path) const;
+
+    Result CreateFolder(const std::filesystem::path& parent, std::string_view name);
+    Result AddBuild(const std::filesystem::path& folder, std::string_view name, std::string_view code);
+    // Replaces the code of an existing build file; tags and note are kept.
+    Result OverwriteBuild(const std::filesystem::path& folder, const std::string& file, std::string_view code);
+    // `hero_nickname` nullopt keeps the stored one.
+    Result SetInfo(const std::filesystem::path& folder, const std::string& file, uint8_t flags, uint8_t status, const std::string& note,
+                   const std::optional<std::string>& hero_nickname = std::nullopt);
+    Result RenameBuild(const std::filesystem::path& folder, const std::string& file, std::string_view new_name);
+    Result MoveBuild(const std::filesystem::path& folder, const std::string& file, const std::filesystem::path& target_folder);
+    Result DeleteBuild(const std::filesystem::path& folder, const std::string& file);
+    // Moves a folder with everything in it below another folder (not into itself).
+    Result MoveFolder(const std::filesystem::path& folder, const std::filesystem::path& target_folder);
+    Result RenameFolder(const std::filesystem::path& folder, std::string_view new_name);
+    // Removes a folder with everything in it (recycle bin via the remover).
+    Result DeleteFolder(const std::filesystem::path& folder);
+
+private:
+    Result Rescan();
+    std::filesystem::path root_;
+    Folder tree_;
+    Remover remover_;
+};
+
+}

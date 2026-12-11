@@ -1,5 +1,6 @@
 #include <gwr/ui/Widgets.h>
 
+#include <gwr/I18n.h>
 #include <gwr/ui/Icons.h>
 #include <gwr/ui/Theme.h>
 
@@ -38,7 +39,8 @@ bool ButtonWithIcon(const char* label, std::string_view icon, ImVec2 size, bool 
     const float icon_size = h * 0.55f;
     const ImVec2 text_size = ImGui::CalcTextSize(label, nullptr, true);
     const float pad = ImGui::GetStyle().FramePadding.x * 1.4f;
-    const float icon_w = icon.empty() ? 0.0f : icon_size + ImGui::GetStyle().ItemInnerSpacing.x;
+    // Icon-only buttons ("##id" labels) need no gap between icon and text.
+    const float icon_w = icon.empty() ? 0.0f : icon_size + (text_size.x > 0 ? ImGui::GetStyle().ItemInnerSpacing.x : 0.0f);
     if (size.x <= 0) size.x = text_size.x + icon_w + pad * 2;
     if (size.y <= 0) size.y = h;
 
@@ -95,7 +97,8 @@ bool ToggleSwitch(const char* id, bool* value, const char* tooltip)
 
 bool Chip(const char* label, bool selected, int count)
 {
-    const std::string text = count >= 0 ? std::format("{}  {}", label, count) : std::string(label);
+    const std::string shown(label, ImGui::FindRenderedTextEnd(label));
+    const std::string text = count >= 0 ? std::format("{}  {}", shown, count) : shown;
     const ImVec2 text_size = ImGui::CalcTextSize(text.c_str());
     const ImVec2 pad(ImGui::GetStyle().FramePadding.x * 1.2f, ImGui::GetStyle().FramePadding.y * 0.8f);
     const ImVec2 size(text_size.x + pad.x * 2, text_size.y + pad.y * 2);
@@ -116,6 +119,13 @@ bool Chip(const char* label, bool selected, int count)
     }
     draw->AddText(ImVec2(pos.x + pad.x, pos.y + pad.y), selected ? color::Accent : color::TextSecondary, text.c_str());
     return clicked;
+}
+
+float ChipWidth(const char* label, int count)
+{
+    const std::string shown(label, ImGui::FindRenderedTextEnd(label));
+    const std::string text = count >= 0 ? std::format("{}  {}", shown, count) : shown;
+    return ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().FramePadding.x * 1.2f * 2;
 }
 
 bool SearchBox(const char* id, std::string* text, const char* hint, float width)
@@ -232,6 +242,44 @@ bool CheckboxHelp(const char* label, bool* value, const char* help)
     ImGui::SameLine();
     ImGui::TextDisabled("(?)");
     HelpTooltip(help);
+    return changed;
+}
+
+float LanguageComboWidth()
+{
+    return ImGui::CalcTextSize("Deutsch").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f +
+           ImGui::GetFontSize() * 1.4f;
+}
+
+bool LanguageCombo(const char* id, std::string* code, float width)
+{
+    struct Item {
+        i18n::Language language;
+        const char* name;  // always in its own language
+    };
+    static constexpr Item kItems[] = {{i18n::Language::German, "Deutsch"}, {i18n::Language::English, "English"}};
+
+    const auto current = i18n::Current();
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float icon = ImGui::GetFontSize();
+    const float pad = ImGui::GetStyle().FramePadding.x;
+    bool changed = false;
+    ImGui::SetNextItemWidth(width);
+    // Leading spaces leave room for the globe drawn over the preview.
+    const std::string preview = std::string("      ") + (current == i18n::Language::German ? "Deutsch" : "English");
+    if (ImGui::BeginCombo(id, preview.c_str())) {
+        for (const auto& item : kItems) {
+            if (ImGui::Selectable(item.name, item.language == current) && item.language != current) {
+                i18n::SetLanguage(item.language);
+                *code = i18n::Code(item.language);
+                changed = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", TR("Language"));
+    DrawIcon(ImGui::GetWindowDrawList(), "globe", ImVec2(start.x + pad + icon * 0.55f, start.y + ImGui::GetFrameHeight() * 0.5f), icon,
+             color::Accent);
     return changed;
 }
 

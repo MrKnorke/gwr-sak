@@ -20,6 +20,11 @@ struct Bar {
 struct Layout {
     ImVec2 area_min;  // health bar area incl. some padding
     ImVec2 area_max;
+    ImVec2 frame_min;  // the whole party window incl. its title bar
+    ImVec2 frame_max;
+    // Leftmost small square button in the title bar (the eye), when found.
+    std::optional<ImVec2> header_button_min;
+    ImVec2 header_button_max;
     std::vector<Bar> bars;  // party window order
 
     [[nodiscard]] const Bar* Find(uint32_t agent_id) const;

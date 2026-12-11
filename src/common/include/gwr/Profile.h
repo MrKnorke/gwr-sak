@@ -36,6 +36,7 @@ struct LauncherPrefs {
     std::string filter = "all";
     std::string gw_path;             // Gw.exe started by the launcher's Play button
     std::vector<GamePlugin> game_plugins;  // loaded into Gw.exe by the Play button, in this order
+    std::string minimalus_style = "gwr";   // "classic", "gwr" or "gwr-gold": which Minimalus UI packs the combined tile loads
     WindowPlacement window;
 };
 
@@ -46,17 +47,18 @@ struct Profile {
     std::string bar_hotkey = "Strg+F12";
     bool bar_labels = false;
     bool bar_autohide = false;
+    bool bar_open_on_start = true;  // show the bar when the game starts
     float ui_scale = 1.0f;
+    std::string language;  // "de" / "en" for launcher and overlay; empty = Windows display language
     std::string settings_filter = "all";  // filter chip of the in-game settings window
     std::map<std::string, ModuleState> modules;
-    std::vector<std::string> bar_order;
     LauncherPrefs launcher;
 
     // State for a module, created from the catalog default on first use.
     ModuleState& StateFor(const ModuleInfo& info);
     [[nodiscard]] bool IsEnabled(std::string_view id) const;
 
-    // Bar order = saved order, then any new modules in catalog order.
+    // Bar icons: grouped by category (widgets, windows, tools, plugins), then by name.
     [[nodiscard]] std::vector<const ModuleInfo*> BarModules(const std::vector<ModuleInfo>& catalog) const;
 };
 

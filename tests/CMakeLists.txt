@@ -1,18 +1,35 @@
 add_executable(gwr_tests
     KeyNamesTests.cpp
     CatalogProfileTests.cpp
-    HealbotLayoutTests.cpp
-    HealbotPresetsTests.cpp
+    HealpadLayoutTests.cpp
+    HealpadPresetsTests.cpp
     StopwatchTests.cpp
     PreventionTests.cpp
-    PluginLoadTests.cpp
     WikiParseTests.cpp
+    EnemyArmorTests.cpp
     DailyRotationTests.cpp
     NetworkProbeTests.cpp
-    TexmodHashTests.cpp)
-target_link_libraries(gwr_tests PRIVATE gwr_common gwr_healbot_logic gwr_core_logic gwr_sdk Catch2::Catch2WithMain)
+    TexmodHashTests.cpp
+    TerrainGridTests.cpp
+    PartyStatsTests.cpp
+    DamageLineTests.cpp
+    ChatLineTests.cpp
+    WorldOverlayTests.cpp
+    PathingTests.cpp
+    InventoryLogicTests.cpp
+    CompassDrawingsTests.cpp
+    DungeonFinderTests.cpp
+    EasyQuestTests.cpp
+    RandomizeTests.cpp
+    BuildLibraryTests.cpp
+    MapFileTests.cpp
+    CartographyTests.cpp
+    TraderLogicTests.cpp
+    CollectorLogicTests.cpp
+    I18nTests.cpp)
+target_link_libraries(gwr_tests PRIVATE gwr_common gwr_core_logic gwr_sdk Catch2::Catch2WithMain)
 target_compile_definitions(gwr_tests PRIVATE GWR_TEST_BIN_DIR="${GWR_BIN_DIR}")
-add_dependencies(gwr_tests gwr_healbot gwr_core)
+add_dependencies(gwr_tests gwr_core)
 gwr_target_defaults(gwr_tests)
 set_target_properties(gwr_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 foreach(cfg IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)

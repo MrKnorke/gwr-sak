@@ -13,6 +13,9 @@ bool ToggleSwitch(const char* id, bool* value, const char* tooltip = nullptr);
 // Filter chip with optional count. Returns true when clicked.
 bool Chip(const char* label, bool selected, int count = -1);
 
+// Width a Chip with this label/count will take (for manual line wrapping).
+float ChipWidth(const char* label, int count = -1);
+
 // Search field with a magnifier and a clear button.
 bool SearchBox(const char* id, std::string* text, const char* hint, float width);
 
@@ -42,5 +45,10 @@ bool ColorEdit(const char* label, ImU32* color);
 
 // Checkbox followed by a (?) help tooltip.
 bool CheckboxHelp(const char* label, bool* value, const char* help);
+
+// UI language picker (Deutsch / English). Switches the language right away and writes "de" / "en"
+// to *code (Profile::language). Returns true when the user picked another language.
+bool LanguageCombo(const char* id, std::string* code, float width);
+float LanguageComboWidth();
 
 }

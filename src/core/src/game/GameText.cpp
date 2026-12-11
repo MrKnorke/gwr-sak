@@ -3,6 +3,7 @@
 #include <gwr/TextUtil.h>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/GameContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Skill.h>
@@ -22,7 +23,8 @@ namespace {
 
 struct Entry {
     std::wstring encoded;
-    std::string text;
+    std::string text;    // markup stripped
+    std::string markup;  // as decoded, with <c=...> colour tags and line breaks
     bool started = false;
 };
 
@@ -48,26 +50,44 @@ void __cdecl OnDecoded(void* param, const wchar_t* decoded)
 {
     auto* entry = static_cast<Entry*>(param);
     entry->text = decoded ? StripMarkup(decoded) : std::string{};
+    entry->markup = decoded ? text::Narrow(decoded) : std::string{};
     if (entry->text.empty()) entry->text = " ";
+    if (entry->markup.empty()) entry->markup = " ";
     --g_pending;
 }
 
-}
-
-const std::string& Decode(std::wstring_view encoded, int language)
+Entry* Lookup(std::wstring_view encoded, int language)
 {
-    if (encoded.empty()) return kEmpty;
+    if (encoded.empty()) return nullptr;
     auto& slot = g_cache[{std::wstring(encoded), language}];
     if (!slot) slot = std::make_unique<Entry>();
     Entry& e = *slot;
     if (!e.started) {
+        // No game context (character select, early startup): GW's text parser does not exist yet
+        // and AsyncDecodeStr would dereference it. Leave the entry unstarted and retry later.
+        const auto* game = GW::GetGameContext();
+        if (!game || !game->text_parser) return &e;
         e.started = true;
         e.encoded = std::wstring(encoded);
         ++g_pending;
         const auto lang = language < 0 ? static_cast<GW::Constants::Language>(0xff) : static_cast<GW::Constants::Language>(language);
         GW::UI::AsyncDecodeStr(e.encoded.c_str(), OnDecoded, &e, lang);
     }
-    return e.text;
+    return &e;
+}
+
+}
+
+const std::string& Decode(std::wstring_view encoded, int language)
+{
+    const Entry* e = Lookup(encoded, language);
+    return e ? e->text : kEmpty;
+}
+
+const std::string& DecodeMarkup(std::wstring_view encoded, int language)
+{
+    const Entry* e = Lookup(encoded, language);
+    return e ? e->markup : kEmpty;
 }
 
 const std::string& DecodeId(uint32_t string_id, int language)

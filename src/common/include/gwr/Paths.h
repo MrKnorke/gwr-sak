@@ -7,10 +7,10 @@ namespace gwr::paths {
 // Folder containing the given module (exe or dll). nullptr = the binary this library is linked into.
 std::filesystem::path ModuleDir(void* module = nullptr);
 
-// Install folder = folder of gwr_core.dll / GWR-Tools.exe (they ship side by side).
+// Install folder = folder of gwr_core.dll / GWR-SAK.exe (they ship side by side).
 std::filesystem::path InstallDir(void* module = nullptr);
 
-// Per-user settings: %LOCALAPPDATA%\GWR-Tools, or <install>\settings when a
+// Per-user settings: %LOCALAPPDATA%\GWR-SAK, or <install>\settings when a
 // "portable" file sits next to the executable.
 std::filesystem::path SettingsDir(void* module = nullptr);
 

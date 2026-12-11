@@ -16,6 +16,7 @@
 #include <imgui_stdlib.h>
 
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -28,7 +29,7 @@ struct HeroEntry {
 };
 
 struct HeroTeam {
-    std::string name = "New hero team";
+    std::string name = TR("New hero team");
     int mode = 0;  // 0 keep, 1 normal, 2 hard
     std::vector<HeroEntry> members;
 };
@@ -49,7 +50,7 @@ public:
     {
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(560, 380), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin("Hero Builds##gwr", visible)) {
+        if (!ImGui::Begin(TR("Hero Builds##gwr"), visible)) {
             ImGui::End();
             return;
         }
@@ -59,7 +60,7 @@ public:
         for (size_t i = 0; i < teams.size(); ++i) {
             if (ImGui::Selectable(std::format("{}##t{}", teams[i].name, i).c_str(), selected_ == static_cast<int>(i))) selected_ = static_cast<int>(i);
         }
-        if (ImGui::Button("+ Hero team", ImVec2(-FLT_MIN, 0))) {
+        if (ImGui::Button(TR("+ Hero team"), ImVec2(-FLT_MIN, 0))) {
             teams.push_back({});
             selected_ = static_cast<int>(teams.size() - 1);
             editing_ = true;
@@ -69,7 +70,7 @@ public:
         ImGui::SameLine();
         ImGui::BeginChild("##team");
         if (selected_ >= 0 && selected_ < static_cast<int>(teams.size())) changed |= DrawTeam(teams[static_cast<size_t>(selected_)]);
-        else ui::TextSecondary("Create a hero team on the left. Loading works in outposts.");
+        else ui::TextSecondary(TR("Create a hero team on the left. Loading works in outposts."));
         ImGui::EndChild();
         ImGui::End();
         if (changed) RequestSave();
@@ -77,8 +78,8 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        if (ImGui::Checkbox("Kick all heroes before loading a team", &settings_.kick_heroes_first)) RequestSave();
-        ImGui::Text("%zu hero teams saved.", settings_.teams.size());
+        if (ImGui::Checkbox(TR("Kick all heroes before loading a team"), &settings_.kick_heroes_first)) RequestSave();
+        ImGui::Text(TR("%zu hero teams saved."), settings_.teams.size());
     }
 
 private:
@@ -90,12 +91,12 @@ private:
             changed |= ImGui::InputText("##name", &team.name);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            changed |= ImGui::Combo("##mode", &team.mode, kModes, 3);
+            changed |= ImGui::Combo("##mode", &team.mode, i18n::TrArray(kModes).data(), 3);
         }
         else {
             ui::Heading(team.name.c_str(), ui::kFontSizeTitle);
             ImGui::SameLine();
-            ImGui::TextDisabled("%s", kModes[std::clamp(team.mode, 0, 2)]);
+            ImGui::TextDisabled("%s", TR(kModes[std::clamp(team.mode, 0, 2)]));
         }
         int remove = -1;
         if (ImGui::BeginTable("##members", editing_ ? 4 : 3, ImGuiTableFlags_SizingStretchProp)) {
@@ -117,19 +118,19 @@ private:
                     }
                     ImGui::TableNextColumn();
                     ImGui::SetNextItemWidth(-FLT_MIN);
-                    changed |= ImGui::InputTextWithHint("##code", "Template code", &m.code);
+                    changed |= ImGui::InputTextWithHint("##code", TR("Template code"), &m.code);
                     ImGui::TableNextColumn();
                     ImGui::SetNextItemWidth(110);
-                    changed |= ImGui::Combo("##beh", &m.behavior, kBehaviors, 3);
+                    changed |= ImGui::Combo("##beh", &m.behavior, i18n::TrArray(kBehaviors).data(), 3);
                     ImGui::TableNextColumn();
                     if (ImGui::SmallButton("X")) remove = static_cast<int>(i);
                 }
                 else {
                     ImGui::TextUnformatted(build_loader::HeroName(m.hero_id));
                     ImGui::TableNextColumn();
-                    ImGui::TextDisabled("%s", kBehaviors[std::clamp(m.behavior, 0, 2)]);
+                    ImGui::TextDisabled("%s", TR(kBehaviors[std::clamp(m.behavior, 0, 2)]));
                     ImGui::TableNextColumn();
-                    if (!m.code.empty() && ImGui::SmallButton("Send")) {
+                    if (!m.code.empty() && ImGui::SmallButton(TR("Send"))) {
                         game_util::QueueChat('#', text::Widen(std::format("[{};{}]", build_loader::HeroName(m.hero_id), m.code)));
                     }
                 }
@@ -142,12 +143,12 @@ private:
             changed = true;
         }
         if (editing_) {
-            if (team.members.size() < 8 && ImGui::Button("+ Member")) {
+            if (team.members.size() < 8 && ImGui::Button(TR("+ Member"))) {
                 team.members.push_back({1, {}, 1});
                 changed = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Delete team")) {
+            if (ImGui::Button(TR("Delete team"))) {
                 settings_.teams.erase(settings_.teams.begin() + selected_);
                 selected_ = -1;
                 return true;
@@ -155,15 +156,15 @@ private:
         }
         else {
             const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
-            if (ui::PrimaryButton("Load team", "users", ImVec2(0, 0), outpost)) {
+            if (ui::PrimaryButton(TR("Load team"), "users", ImVec2(0, 0), outpost)) {
                 std::vector<build_loader::Request> requests;
                 for (const auto& m : team.members) requests.push_back({m.hero_id, m.code, m.behavior});
                 build_loader::LoadTeam(requests, settings_.kick_heroes_first, team.mode);
             }
-            if (!outpost) ui::HelpTooltip("Heroes can only be changed in an outpost.");
+            if (!outpost) ui::HelpTooltip(TR("Heroes can only be changed in an outpost."));
         }
         ImGui::SameLine();
-        if (ImGui::Button(editing_ ? "Done" : "Edit")) editing_ = !editing_;
+        if (ImGui::Button(editing_ ? TR("Done") : TR("Edit"))) editing_ = !editing_;
         return changed;
     }
 

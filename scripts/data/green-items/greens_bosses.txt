@@ -1,0 +1,527 @@
+Blaze Bloodbane
+Red Eye the Unholy
+Ghast Ashpyre
+Jaw Smokeskin
+Rotscale
+White Mantle Knight
+Shaemoor Gate Guard
+White Mantle Zealot
+Peacekeeper Enforcer
+Peacekeeper Goon
+White Mantle Seeker
+Divine Peacekeeper
+White Mantle Priest
+Grim Peacekeeper
+White Mantle Ritualist
+White Mantle Fanatic
+Charming Peacekeeper
+White Mantle Sycophant
+Peacekeeper Firebrand
+Silent Peacekeeper
+White Mantle Enforcer
+White Mantle Ritualist (ritualist)
+White Mantle Champion
+Peacekeeper Sibyl
+White Mantle Devotee
+Grahame
+Root Behemoth
+Wind Rider (Maguuma Jungle)
+Kepkhet Marrowfeast
+The Darkness
+Mighty Grawl
+Barbed Grawl
+Thorgall Bludgeonhammer
+Gargash Thornbeard
+Wroth Yakslapper
+Morgriff Shadestone
+Gorrel Rockmolder
+Flint Fleshcleaver
+Grognard Gravelhead
+Tanzit Razorstone
+Drago Stoneherder
+Tarnok Forgerunner
+Brohn Stoneheart
+Gardock Stonesoul
+Gordac Fleshweaver
+Villnar Painforge
+Garbok Handsmasher
+Vokur Grimshackles
+Runar Brimstone
+Galigord Stonestrike
+Rago Kindlerock
+Malinon Threshammer
+Graygore Boulderbeard
+Bortak Bonesmelter
+Korvald Willcrusher
+Ivor Helmhewer
+Artisan of Steel
+Artisan of Nature
+Artisan of Light
+Artisan of Death
+Artisan of Illusion
+Artisan of Elements
+Artisan of Shadows
+Artisan of Spirits
+Artisan of Spears
+Artisan of Scythes
+Jin the Skull Bow
+Ziinjuu Life Crawler
+Yingko the Skull Claw
+Yunlai Deathkeeper
+Cho Wei the Skull Axe
+Captain Quimang
+Feng the Skull Symbol
+Pei the Skull Blade
+Sulmeng the Skull Staff
+Auri the Skull Wand
+Tahkayun Tsi
+Hanjuu Towerfist
+Ahvha Sankii
+Sanhan's Staff
+Baozo Evilbranch
+Miki the Skull Spirit
+Tin Dao Kaineng
+Wing, Three Blade
+Jin, the Purifier
+Chung, the Attuned
+Kenshi Steelhand
+Sun, the Quivering
+Shen, the Magistrate
+Lian, Dragon's Petal
+Jade Brotherhood Ritualist
+Baubao Wavewrath
+Chan the Dragon's Blood
+Mina Shatter Storm
+Royen Beastkeeper
+Ziinfaun Lifeforce
+Ghial the Bone Dancer
+Shreader Sharptongue
+Orosen, Tranquil Acolyte
+Rien, the Martyr
+Lou, of the Knives
+Cho, Spirit Empath
+Quansong Spiritspeak
+Warrior's Construct
+Ranger's Construct
+Monk's Construct
+Necromancer's Construct
+Mesmer's Construct
+Elemental's Construct
+Assassin's Construct
+Ritualist's Construct
+Elite Ministry Enforcer
+Elite Ministry Ranger
+Elite Ministry Illusionist
+Elite Ministry Cleric
+Elite Ministry Medium
+Elite Ministry Purger
+Elite Ministry Mage
+Xan Hei
+Elite Ministry Bladesman
+Elite Ministry Captain
+Elite Ministry Zealot
+Azume
+Zan Lei
+Arrahhsh Mountainclub
+Meynsang the Sadistic
+Xuekao, the Deceptive
+Ryver Mossplanter
+Milefaun Mindflayer
+Mahr Stonebreaker
+Meril Stoneweaver
+Kaswa Webstrider
+Craw Stonereap
+Zarnas Stonewrath
+Tarnen the Bully
+Mungri Magicbox
+Hargg Plaguebinder
+Mugra Swiftspell
+Tarlok Evermind
+Warden of Saprophytes
+Maximole
+Urkal the Ambusher
+Wagg Spiritspeak
+Chkkr Thousand Tail
+Bazzr Icewing
+Bezzr Wingstorm
+The Pain Eater (boss)
+The Skill Eater (boss)
+Nundak The Archer
+Byzzr Wingmender
+Rot Foulbelly
+Chkkr Locust Lord
+Chkkr Brightclaw
+Tembarr Treefall
+Jayne Forestlight
+The Scar Eater (boss)
+The Time Eater (boss)
+Wiseroot Shatterstone
+Bramble Everthorn
+Spiritroot Mossbeard
+Flower Spiritgarden
+Strongroot Tanglebranch
+Sunreach Warmaker
+Inallay Splintercall
+Nandet, Glass Weaver
+Konrru, Tainted Stone
+Kyril Oathwarden
+Arbor Earthcall
+Falaharn Mistwarden
+Chkkr Ironclaw
+Foalcrest Darkwish
+Deeproot Sorrow
+Xisni Dream Haunt
+Bizzr Ironshell
+Rahse Windcatcher
+Darkroot Entrop
+Bazzr Dustwing
+Geoffer Pain Bringer
+Sskai, Dragon's Birth
+Razortongue Frothspit
+Ssuns, Blessed of Dwayna
+KaySey Stormray
+Xiriss Stickleback
+Siska Scalewand
+Snapjaw Windshell
+Ssyn Coiled Grasp
+Stsou Swiftscale
+Sessk, Woe Spreader
+Seacrash, Elder Guardian
+Ssaresh Rattler
+Chehbaba Roottripper
+Hukhrah Earthslove
+Tomton Spiriteater
+Jacqui The Reaver
+Reefclaw Ragebound
+Lukrker Foulfist
+Mohby Windbeak
+Bahnba Shockfoot
+Whyk Steelshell
+Razorfang Hazeclaw
+Soulwhisper, Elder Guardian
+Razorfin Fleshrend
+Lorelle Jade Cutter
+Incetol, Devout of Depths
+Cultist Milthuran
+Focus of Hanaku
+Talous the Mad
+Wavecrest Stonebreak
+Arius, Dark Apostle
+Oni
+Delic the Vengeance Seeker
+Sentasi, the Jade Maul
+Razorjaw Longspine
+Miella Lightwing
+Scourgewind, Elder Guardian
+Sourbeak Rotshell
+Kenrii Sea Sorrow
+Amadis, Wind of the Sea
+Whispering Ritual Lord
+Merki The Reaver
+Cultist Rajazan
+Kunvie Firewing
+Shrouded Oni
+Sword Ancient Kai
+Famished Ancient Brrne
+Untouched Ancient Ky
+Doomed Ancient Kkraz
+Arcane Ancient Phi
+Star Ancient Koosun
+Silent Ancient Onata
+Defiant Ancient Sseer
+Adept of Steel
+Adept of Nature
+Adept of Light
+Adept of Bone
+Adept of Illusion
+Adept of the Elements
+Adept of Shadows
+Adept of Spirits
+Adept of Spears
+Adept of Scythes
+Kanaxai's Chest
+Urgoz's Chest
+Tarom Rockbreaker
+Suneh Stormbringer
+Hassin Softskin
+Keshel the Voracious
+Chineh Soaring Light
+Brood Mother Kalwameh
+Rahti, Flower of Dread
+Behba the Hardheaded
+Gedoss Windcutter
+Dread Lord Onrah
+Modoss Darkwind
+Haioss, Blessed Wind
+Lonolun Waterwalker
+Bloodback Morrob
+Ajamduk, Hunter of the Sands
+Ehyal Longtooth
+Emeju Longlegs
+Najab Lifedrinker
+Enadiz the Hardheaded
+Onwan, Lord of the Ntouka
+Modti Darkflower
+Captain Chichor
+Lieutenant Kayin
+Eshau Longspear
+Acolyte of Grenth
+Commander Wahli
+Midshipman Morolah
+Captain Alsin
+Lieutenant Shagu
+Captain Mhedi
+Colonel Chaklin
+Colonel Custo
+Major Jeahr
+Podaltur the Angry
+Corporal Luluh
+Acolyte of Dwayna
+Churrta the Rock
+Tundoss the Destroyer
+Shelboh the Ravenous
+Admiral Kantoh
+Corporal Argon
+Acolyte of Balthazar
+Chor the Bladed
+Admiral Chiggen
+Chidehkir, Light of the Blind
+Neoli the Contagious
+Bosun Mohrti
+Lunto Sharpfoot
+Bubahl Icehands
+Acolyte of Melandru
+Mahto Sharptooth
+Eshim Mindclouder
+Birneh Skybringer
+Acolyte of Lyssa
+Dabineh Deathbringer
+Robah Hardback
+Zelnehlun Fastfoot
+Commander Noss
+Terob Roundback
+Jerneh Nightbringer
+Buhon Icelord
+Admiral Kaya
+Sergeant Behnwa
+Chiossen, Soothing Breeze
+Olunoss Windwalker
+Korr, Living Flame
+Riseh the Harmless
+Armind the Balancer
+Commander Sehden
+Joknang Earthturner
+Wandalz the Angry
+Sehlon, Beautiful Water
+Tain the Corrupter
+Lieutenant Vanahk
+Makdeh the Aggravating
+Hajok Earthguardian (Insect)
+Lushivahr the Invoker
+Corporal Suli
+Chumab the Prideful
+Yamesh Mindclouder
+Jarimiya the Unmerciful
+Bohdalz the Furious
+Grabthar the Overbearing
+Bolten Largebelly
+Commander Sadi-Belai
+Korshek the Immolated
+Churahm, Spirit Warrior
+Riktund the Vicious
+Yammiron, Ether Lord
+Briahn the Chosen
+Shezel Slowreaper
+Tenezel the Quick
+Banor Greenbranch
+Setikor Fireflower
+Hanchor Trueblade
+Bansheh, Gatherer of Branches
+Josinq the Whisperer
+Kormab, Burning Heart
+Jishol Darksong
+Eshekibeh Longneck
+Korrub, Flame of Dreams
+Moteh Thundershooter
+Kunan the Loudmouth
+Shak-Jarin the Justicebringer
+Nehpek the Remorseless
+Pehnsed the Loudmouth
+Marobeh Sharptail
+Tenshek Roundbody
+Yammirvu, Ether Guardian
+Shakor Firespear
+Leilon, Tranquil Water
+Hahan, Faithful Protector
+Mabah Heardheart
+Hojanukun Mindstealer
+Toshau Sharpspear
+Bohdabi the Destructive
+Hajkor, Mystic Flame
+Alem the Unclean
+Vahlen the Silent
+Keht the Fierce
+Eshwe the Insane
+Shekoss the Stony
+Ardeh the Quick
+Arneh the Vigorous
+Koahm the Weary
+Saushali the Frustrating
+Uhiwi the Smoky
+Dunshek the Purifier
+Vah the Crafty
+Amiresh the Pious
+Shelkeh the Hungry
+Churkeh the Defiant
+Fondalz the Spiteful
+Droajam, Mage of the Sands
+Mekir the Prismatic
+Nehjab the Parched
+Rendabi Deatheater
+Hamlen the Fallen
+Rual, Stealer of Hope
+Tureksin the Delegator
+Ajamahn, Servant of the Sands
+Wioli the Infectious
+Achor the Bladed
+Jedeh the Mighty
+Shepherd of Dementia
+Chimor the Lightblooded
+Faveo Aggredior
+Oath of Profanity
+Onslaught of Terror
+Saevio Proelium
+Bearer of Misfortune
+Bringer of Deceit
+Vision of Despair
+Fahralon the Zealous
+Seed of Suffering
+Flame of Fervor
+Storm of Anguish
+Shrieker of Dread
+Creo Vulnero
+Wieshur the Inspiring
+Exuro Flatus
+Hautoh the Pilferer
+Shakahm the Summoner
+Reaper of Agony
+Topo the Protector
+Master of Misery
+Ravager of Dreams
+Consort of Ruin
+Keeper of Steel
+Keeper of Nature
+Keeper of Light
+Keeper of Bone
+Keeper of Illusion
+Keeper of the Elements
+Keeper of Shadows
+Keeper of Spirits
+Keeper of the Spear
+Keeper of the Scythe
+Johon the Oxflinger
+Elsnil Frigidheart
+Baglorag Grumblesnort
+Fenrir
+Dvalinn Stonebreaker
+Silver Vaettir
+Koren Wildrunner
+Nulfastu, Earthbound
+Myish, Lady of the Lake
+Nifling the Chained
+Dazehl Brainfreezer
+Asterius the Mighty
+Keiran Thackeray
+Jormungand
+Avarr the Fallen
+Edielh Shockhunter
+Whiteout
+Lissah the Packleader
+Lord Glacius the Eternal
+Taameh the Frigid
+Chaelse Flameshielder
+Thraexis Thundermaw
+Molotov Rocktail
+Hodat the Tumbler
+Horai Wingshielder
+Drikard the Foggy
+Cobleri Arronn
+Shons the Pretender
+Katye Bloodburner
+Anmat the Trickster
+Borrguus Blisterbark
+Spafrod Iceblood
+Fozzy Yeoryios
+Petraj the Evasive
+Kaykitt Hidemender
+Wilderm Wrathspew
+Flannuss Broadwing
+Alitta Guilebloom
+Kemil the Inept
+Pywatt the Swift
+Reesou the Wanderer
+Byndliss Flamecrown
+Skomay Bonehewer
+Ashlyn Spiderfriend
+Bredyss Longstride
+Veturni Mindsquall
+Storm of Destruction
+Gallow Nooseknitter
+Joffs the Mitigator
+Rekoff Broodmother
+Mobrin, Lord of the Marsh
+Waray Skullflayer
+Brynn Earthporter
+Destroyer Chest
+Dragrimmar Chest
+Chest of Burrows
+Grelk Icelash
+Havok's Chest
+Arachni's Spoils
+Lok The Mischievous
+Spider Matriarch
+Paranoia Ettin
+Eldritch Ettin
+Eldritch Chest
+Crystal Ettin
+Bogroot Chest
+Chest of Kathandrax
+Murakai's Chest
+Vraxx the Condemned
+The Master
+The Keeper
+Faze Magekiller
+Jadam Spearspinner
+Mountain Heart Chest
+Gorlos Skinflayer
+Jacado the Putrid
+Erasklion the Prolific
+Golem
+Oola's Chest
+Prismatic Chest
+Gloop
+Mutant Ooze
+Hidesplitter's Chest
+Beastmaster Korg
+Flesheater
+Fendi's Chest
+Taskmaster Durgon
+Zalnax
+Zoldark's Chest
+Taskmaster Bellok
+Taskmaster Kurg
+Slavers' Chest
+Warrior's Chest
+Ranger's Chest
+Monk's Chest
+Necromancer's Chest
+Mesmer's Chest
+Elementalist's Chest
+Assassin's Chest
+Ritualist's Chest
+Paragon's Chest
+Dervish's Chest
+The Path to Revelations
+Zehtuka's Horn
+Then and Now, Here and There
+Fire and Pain

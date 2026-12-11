@@ -17,8 +17,9 @@ constexpr DWORD kCornerPreference = 33;
 bool D3D11Window::Create(const wchar_t* title, int width, int height, const RECT* saved, bool maximized)
 {
     wc_ = {sizeof(wc_), CS_CLASSDC, StaticWndProc, 0, 0, GetModuleHandleW(nullptr), nullptr, LoadCursorW(nullptr, IDC_ARROW),
-           nullptr, nullptr, L"GWRToolsLauncher", nullptr};
+           nullptr, nullptr, L"GWRSAKLauncher", nullptr};
     wc_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(101));
+    wc_.hIconSm = wc_.hIcon;
     RegisterClassExW(&wc_);
 
     const POINT origin{0, 0};

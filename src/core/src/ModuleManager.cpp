@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -72,28 +73,28 @@ void ModuleManager::Load(const ModuleInfo& info)
     if (info.builtin) {
         loaded.module = CreateBuiltinModule(info.id);
         if (!loaded.module) {
-            errors_[info.id] = "unknown built-in module";
+            errors_[info.id] = TR("unknown built-in module");
             return;
         }
     }
     else {
         const HMODULE dll = LoadLibraryExW(info.dll.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (!dll) {
-            errors_[info.id] = std::format("could not load {} (error {})", text::Narrow(info.dll.filename().wstring()), GetLastError());
+            errors_[info.id] = TRF("could not load {} (error {})", text::Narrow(info.dll.filename().wstring()), GetLastError());
             log::Error("{}: {}", info.id, errors_[info.id]);
             return;
         }
         const auto abi = reinterpret_cast<GwrPluginAbiFn>(GetProcAddress(dll, "GwrPluginAbi"));
         const auto create = reinterpret_cast<GwrCreateModuleFn>(GetProcAddress(dll, "GwrCreateModule"));
         if (!abi || !create) {
-            errors_[info.id] = "not a GWR Tools plugin (exports missing)";
+            errors_[info.id] = TR("not a GWR SAK plugin (exports missing)");
         }
         else if (abi() != sdk::kAbiVersion) {
-            errors_[info.id] = std::format("built for plugin ABI {}, core has {}", abi(), sdk::kAbiVersion);
+            errors_[info.id] = TRF("built for plugin ABI {}, core has {}", abi(), sdk::kAbiVersion);
         }
         else {
             loaded.module = create(host_);
-            if (!loaded.module) errors_[info.id] = "plugin refused to start (Dear ImGui version mismatch?)";
+            if (!loaded.module) errors_[info.id] = TR("plugin refused to start (Dear ImGui version mismatch?)");
         }
         if (!loaded.module) {
             log::Error("{}: {}", info.id, errors_[info.id]);

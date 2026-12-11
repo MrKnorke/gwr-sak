@@ -16,6 +16,7 @@
 #include <ctime>
 #include <format>
 #include <utility>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -70,7 +71,7 @@ public:
         left = std::max(0L, left);
         const auto* vp = ImGui::GetMainViewport();
         if (sdk::BeginWidget("Alcohol##gwr", ImVec2(vp->Size.x - 220.0f, 160.0f))) {
-            sdk::OutlinedText(sdk::Host().font_regular, 16.0f, ui::color::TextSecondary, std::format("Alcohol level {}", level_).c_str());
+            sdk::OutlinedText(sdk::Host().font_regular, 16.0f, ui::color::TextSecondary, TRF("Alcohol level {}", level_).c_str());
             sdk::OutlinedText(sdk::Host().font_bold, settings_.size, ui::color::Text, std::format("{}:{:02}", left / 60 % 60, left % 60).c_str());
         }
         sdk::EndWidget();
@@ -78,9 +79,9 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        bool c = ImGui::Checkbox("Only show while drunk", &settings_.only_when_drunk);
-        c |= ImGui::SliderFloat("Size", &settings_.size, 14.0f, 72.0f, "%.0f px");
-        ImGui::TextDisabled("Only shown in explorable areas.");
+        bool c = ImGui::Checkbox(TR("Only show while drunk"), &settings_.only_when_drunk);
+        c |= ImGui::SliderFloat(TR("Size"), &settings_.size, 14.0f, 72.0f, TR("%.0f px"));
+        ImGui::TextDisabled(TR("Only shown in explorable areas."));
         if (c) RequestSave();
     }
 

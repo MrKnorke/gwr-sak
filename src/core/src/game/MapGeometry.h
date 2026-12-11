@@ -3,6 +3,7 @@
 #include <imgui.h>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 // Shared geometry for the map modules (Minimap, Mission Map, World Map); the formulas
@@ -34,5 +35,11 @@ struct AgentDot {
 // Every agent of interest on the current map (game thread / render thread).
 std::vector<AgentDot> Agents();
 ImU32 KindColor(AgentKind kind);
+
+// A dashed line through the points, the dash pattern running on across corners.
+void DashedPolyline(ImDrawList* d, std::span<const ImVec2> pts, ImU32 col, float thickness);
+
+// A bag (the game's collector symbol) centred on c, size px tall, filled with col and outlined dark.
+void DrawBag(ImDrawList* d, ImVec2 c, float size, ImU32 col);
 
 }

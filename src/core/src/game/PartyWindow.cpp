@@ -1,12 +1,14 @@
 #include "PartyWindow.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -59,9 +61,24 @@ std::optional<Layout> Read()
     if (!Rect(bars->relation.GetParent(), party_frame, &layout.area_min, &layout.area_max)) return std::nullopt;
     ImVec2 pmin, pmax;
     if (Rect(party_frame, party_frame, &pmin, &pmax)) {
+        layout.frame_min = pmin;
+        layout.frame_max = pmax;
         const float pad = (layout.area_min.x - pmin.x) / 2.0f;
         layout.area_min.x -= pad;
         layout.area_max.x += pad;
+        // Title bar buttons (eye, close): small squares above the health bars. Their child ids are not known,
+        // so the first ids are scanned.
+        for (uint32_t i = 0; i < 64; ++i) {
+            ImVec2 bmin, bmax;
+            if (!Rect(Child(party_frame, i), party_frame, &bmin, &bmax)) continue;
+            const float w = bmax.x - bmin.x, h = bmax.y - bmin.y;
+            if (bmin.y < pmin.y || bmax.y > layout.area_min.y + 2.0f || w < 8.0f || h < 8.0f || w > 64.0f) continue;
+            if (std::fabs(w - h) > 0.35f * std::max(w, h)) continue;
+            if (!layout.header_button_min || bmin.x < layout.header_button_min->x) {
+                layout.header_button_min = bmin;
+                layout.header_button_max = bmax;
+            }
+        }
     }
 
     auto add = [&](GW::UI::Frame* frame, uint32_t agent_id, bool ally) {
@@ -80,16 +97,22 @@ std::optional<Layout> Read()
         GW::UI::Frame* hench_bars = Child(bars, 1);
         for (const auto& hench : party->henchmen) add(Child(hench_bars, hench.agent_id), hench.agent_id, false);
     }
+    GW::UI::Frame* pets = Child(bars, 3);
+    GW::UI::Frame* allies = Child(bars, 4);
+    if (pets && !pets->IsVisible()) pets = nullptr;
+    if (allies && !allies->IsVisible()) allies = nullptr;
+    auto add_other = [&](uint32_t id) {
+        if (!id || layout.Find(id)) return;
+        GW::UI::Frame* f = Child(pets, id);
+        if (!f) f = Child(allies, id);
+        add(f, id, true);
+    };
+    // Pets (own and heroes') are not in PartyInfo::others; the world context lists them.
+    if (const auto* world = GW::GetWorldContext(); world && world->pets.valid()) {
+        for (const auto& pet : world->pets) add_other(pet.agent_id);
+    }
     if (party->others.valid()) {
-        GW::UI::Frame* pets = Child(bars, 3);
-        GW::UI::Frame* allies = Child(bars, 4);
-        if (pets && !pets->IsVisible()) pets = nullptr;
-        if (allies && !allies->IsVisible()) allies = nullptr;
-        for (const auto id : party->others) {
-            GW::UI::Frame* f = Child(pets, id);
-            if (!f) f = Child(allies, id);
-            add(f, id, true);
-        }
+        for (const auto id : party->others) add_other(id);
     }
     if (layout.bars.empty()) return std::nullopt;
     return layout;

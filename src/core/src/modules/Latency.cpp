@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -80,10 +81,10 @@ public:
         const auto* vp = ImGui::GetMainViewport();
         if (sdk::BeginWidget("Latency##gwr", ImVec2(vp->Size.x - 140.0f, 110.0f))) {
             const uint32_t ping = Ping();
-            sdk::OutlinedText(sdk::Host().font_bold, settings_.size, Color(ping), std::format("{} ms", ping).c_str());
+            sdk::OutlinedText(sdk::Host().font_bold, settings_.size, Color(ping), TRF("{} ms", ping).c_str());
             if (settings_.show_average) {
                 const uint32_t avg = AveragePing();
-                sdk::OutlinedText(sdk::Host().font_regular, settings_.size * 0.7f, Color(avg), std::format("avg {} ms", avg).c_str());
+                sdk::OutlinedText(sdk::Host().font_regular, settings_.size * 0.7f, Color(avg), TRF("avg {} ms", avg).c_str());
             }
             if (ImGui::IsWindowHovered() && ImGui::GetIO().KeyCtrl && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) PostPing();
         }
@@ -92,10 +93,10 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        bool c = ImGui::SliderInt("Red from (ms)", &settings_.red_threshold, 50, 1000);
-        c |= ImGui::Checkbox("Show average", &settings_.show_average);
-        c |= ImGui::SliderFloat("Size", &settings_.size, 12.0f, 64.0f, "%.0f px");
-        ImGui::TextDisabled("/ping posts your ping in party chat.");
+        bool c = ImGui::SliderInt(TR("Red from (ms)"), &settings_.red_threshold, 50, 1000);
+        c |= ImGui::Checkbox(TR("Show average"), &settings_.show_average);
+        c |= ImGui::SliderFloat(TR("Size"), &settings_.size, 12.0f, 64.0f, TR("%.0f px"));
+        ImGui::TextDisabled(TR("/ping posts your ping in party chat."));
         if (c) RequestSave();
     }
 

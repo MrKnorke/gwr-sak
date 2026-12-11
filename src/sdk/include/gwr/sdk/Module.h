@@ -1,6 +1,6 @@
 #pragma once
 
-// GWR Tools module / plugin interface.
+// GWR SAK module / plugin interface.
 //
 // Built-in modules and plugin DLLs implement the same IModule interface. Only plain
 // C types cross the DLL boundary, so a plugin keeps working across core updates as

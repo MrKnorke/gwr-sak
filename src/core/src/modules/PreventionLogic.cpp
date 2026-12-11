@@ -7,7 +7,19 @@ namespace gwr::prevention {
 
 namespace {
 
+// Armor from skills stacks only up to +25; a single skill above that still counts in full (the highest one).
 float ArmorSum(std::span<const Layer> layers)
+{
+    float sum = 0, top = 0;
+    for (const auto& l : layers) {
+        if (l.kind != Kind::Armor || l.value <= 0) continue;
+        sum += l.value;
+        top = std::max(top, l.value);
+    }
+    return std::max(std::min(sum, kArmorStackCap), top);
+}
+
+float ArmorShare(std::span<const Layer> layers)
 {
     float sum = 0;
     for (const auto& l : layers) {
@@ -95,11 +107,12 @@ Result Unmitigate(float observed, float max_hp, bool armor_applies, std::span<co
         r.prevented[i] = before - v;
         v = before;
     }
-    // Armor: one combined factor, shared by the layers in proportion to their armor.
+    // Armor: one combined factor (stacking capped), shared by the layers in proportion to their armor.
     if (const float armor = ArmorSum(layers); armor_applies && armor > 0) {
         const float before = v * std::exp2(armor / 40.0f);
+        const float share = ArmorShare(layers);
         for (size_t i = 0; i < layers.size(); ++i) {
-            if (layers[i].kind == Kind::Armor && layers[i].value > 0) r.prevented[i] = (before - v) * layers[i].value / armor;
+            if (layers[i].kind == Kind::Armor && layers[i].value > 0) r.prevented[i] = (before - v) * layers[i].value / share;
         }
         v = before;
     }

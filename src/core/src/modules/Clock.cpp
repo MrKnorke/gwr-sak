@@ -6,6 +6,7 @@
 #include <Windows.h>
 
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -40,9 +41,9 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        bool changed = ImGui::Checkbox("24 hour format", &settings_.hours24);
-        changed |= ImGui::Checkbox("Show seconds", &settings_.seconds);
-        changed |= ImGui::SliderFloat("Size", &settings_.size, 12.0f, 72.0f, "%.0f px");
+        bool changed = ImGui::Checkbox(TR("24 hour format"), &settings_.hours24);
+        changed |= ImGui::Checkbox(TR("Show seconds"), &settings_.seconds);
+        changed |= ImGui::SliderFloat(TR("Size"), &settings_.size, 12.0f, 72.0f, TR("%.0f px"));
         if (changed) RequestSave();
     }
 };

@@ -18,6 +18,40 @@ struct Entry {
     bool operator==(const Entry&) const = default;
 };
 
+// One cell of a wiki table: its text ("Istani Cuirass", "30g") and the page its first link
+// points to ("Warrior Istani armor"), empty if it has none.
+struct Cell {
+    std::string text;
+    std::string link;
+
+    bool operator==(const Cell&) const = default;
+};
+
+// A wiki table as the page shows it: header texts and rows of cells (rowspans repeated into
+// every row they cover, columns without any text such as "Icon" dropped).
+struct Table {
+    std::vector<std::string> columns;
+    std::vector<std::vector<Cell>> rows;
+
+    [[nodiscard]] bool Empty() const { return rows.empty(); }
+    // The column naming the item ("Item", "Item Name"), else the first one.
+    [[nodiscard]] size_t ItemColumn() const;
+    bool operator==(const Table&) const = default;
+};
+
+// An NPC that takes the item in exchange for something (an item page's "Collectors" section).
+struct Collector {
+    std::string name;        // NPC page title ("Louise Haup")
+    std::string location;    // "Piken Square (northeast corner) (Post-Searing only)", may be empty
+    std::string collecting;  // "3 Charr Carvings", or the detail of a list entry ("(Copper)")
+    Table rewards;           // what they give in return: Item | Stats | Requirement | Value ...
+
+    bool operator==(const Collector&) const = default;
+};
+
+// The first <table> in the html, parsed.
+Table ParseTable(std::string_view html);
+
 struct Page {
     std::vector<std::pair<std::string, std::string>> infobox;
     std::vector<Entry> skills_used;
@@ -25,14 +59,36 @@ struct Page {
     std::vector<Entry> items_dropped;
     std::vector<std::pair<std::string, std::string>> armor;
     std::vector<std::string> notes;
+    std::vector<Collector> collectors;
 
     [[nodiscard]] bool Empty() const
     {
-        return infobox.empty() && skills_used.empty() && skills_offered.empty() && items_dropped.empty() && armor.empty() && notes.empty();
+        return infobox.empty() && skills_used.empty() && skills_offered.empty() && items_dropped.empty() && armor.empty() && notes.empty() &&
+               collectors.empty();
     }
 };
 
 Page Parse(std::string_view html);
+
+// A damage type a foe is weak against: "Fire", "Holy" (English names), and how sure the wiki is.
+struct Weakness {
+    std::string damage;
+    bool uncertain = false;  // only many of the foe's creature type have it
+    bool doubled = false;    // the type always takes double damage (Holy against undead)
+
+    bool operator==(const Weakness&) const = default;
+};
+
+// The armor types with the lowest rating in the page's armor table (all of them on a tie, none when
+// every type is equal), then what the creature type ("Type" row of the infobox) adds: Holy x2 against
+// skeletons, zombies, mummies and ghosts; Fire/Slashing for plants, Cold for destroyers (uncertain).
+std::vector<Weakness> Weaknesses(const Page& page);
+// Same from ready-made ratings ({"Blunt", 60}; English damage type, no " damage") and the creature type.
+std::vector<Weakness> Weaknesses(const std::vector<std::pair<std::string, int>>& ratings, std::string_view creature_type);
+
+// The collectors of an item page's "Collectors" section: one heading (<h3>/<h4>) per NPC with
+// "Location:", "Collecting:" and a reward table, or a (nested) list of NPC links grouped by place.
+std::vector<Collector> Collectors(std::string_view section_html);
 
 std::string StripTags(std::string_view html);
 std::string DecodeEntities(std::string text);

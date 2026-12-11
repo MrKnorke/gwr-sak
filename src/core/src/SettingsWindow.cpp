@@ -14,6 +14,7 @@
 #include <imgui_stdlib.h>
 
 #include <algorithm>
+#include <gwr/I18n.h>
 
 namespace gwr::core {
 
@@ -35,7 +36,7 @@ void SettingsWindow::Draw(ModuleManager& modules)
         ImGui::SetNextWindowCollapsed(false);
         focus_ = false;
     }
-    if (!ImGui::Begin("GWR Tools###gwr_settings", &open_, ImGuiWindowFlags_NoCollapse)) {
+    if (!ImGui::Begin(TR("GWR SAK###gwr_settings"), &open_, ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         return;
     }
@@ -48,9 +49,12 @@ void SettingsWindow::Draw(ModuleManager& modules)
         filter_loaded_ = true;
     }
 
-    ui::TextSecondary("v%s  ·  %s  ·  bar: %s", kVersion, game::StatusText().c_str(), profile.bar_hotkey.c_str());
-    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - 110 * scale);
-    if (ui::SecondaryButton("Unload", "power", ImVec2(110 * scale, 0))) RequestUnload();
+    ui::TextSecondary(TR("v%s  ·  %s  ·  bar: %s"), kVersion, game::StatusText().c_str(), profile.bar_hotkey.c_str());
+    const float lang_w = ui::LanguageComboWidth();
+    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - 110 * scale - ImGui::GetStyle().ItemSpacing.x - lang_w);
+    if (ui::LanguageCombo("##language", &profile.language, lang_w)) modules.MarkProfileDirty();
+    ImGui::SameLine();
+    if (ui::SecondaryButton(TR("Unload"), "power", ImVec2(110 * scale, 0))) RequestUnload();
     ImGui::Spacing();
 
     const float side_w = std::clamp(ImGui::GetContentRegionAvail().x * 0.36f, 280.0f * scale, 400.0f * scale);
@@ -65,8 +69,8 @@ void SettingsWindow::Draw(ModuleManager& modules)
     ui::TileViewOptions options;
     options.show_visibility = true;
     options.status = [&](const ModuleInfo& m) -> ui::TileStatus {
-        if (const auto e = modules.ErrorFor(m.id); !e.empty()) return {"Not loaded: " + e, ui::color::Error};
-        if (profile.IsEnabled(m.id) && modules.IsPaused(m)) return {"Paused (PvP / loading)", ui::color::Warning};
+        if (const auto e = modules.ErrorFor(m.id); !e.empty()) return {TR("Not loaded: ") + e, ui::color::Error};
+        if (profile.IsEnabled(m.id) && modules.IsPaused(m)) return {TR("Paused (PvP / loading)"), ui::color::Warning};
         return {};
     };
     if (ui::DrawTileGrid(modules.Catalog(), profile, tiles_, options).profile_changed) {
@@ -86,14 +90,14 @@ void SettingsWindow::Draw(ModuleManager& modules)
         }
         if (auto* module = modules.Find(it->id)) {
             ImGui::Spacing();
-            ImGui::SeparatorText("Settings");
+            ImGui::SeparatorText(TR("Settings"));
             ImGui::PushID(it->id.c_str());
             module->DrawSettings();
             ImGui::PopID();
         }
         else if (const auto e = modules.ErrorFor(it->id); !e.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, ui::color::Error);
-            ImGui::TextWrapped("Not loaded: %s", e.c_str());
+            ImGui::TextWrapped(TR("Not loaded: %s"), e.c_str());
             ImGui::PopStyleColor();
         }
     }
@@ -107,16 +111,16 @@ void SettingsWindow::Draw(ModuleManager& modules)
 void SettingsWindow::DrawGeneral(ModuleManager& modules)
 {
     auto& profile = modules.GetProfile();
-    ui::Heading("General", ui::kFontSizeTitle);
-    ui::TextSecondary("Click a tile to see its details and settings.");
+    ui::Heading(TR("General"), ui::kFontSizeTitle);
+    ui::TextSecondary(TR("Click a tile to see its details and settings."));
     ImGui::Spacing();
 
-    ImGui::TextUnformatted("Bar hotkey");
+    ImGui::TextUnformatted(TR("Bar hotkey"));
     ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::InputTextWithHint("##hotkey", "e.g. Strg+F12", &hotkey_text_)) {
+    if (ImGui::InputTextWithHint("##hotkey", TR("e.g. Strg+F12"), &hotkey_text_)) {
         const auto parsed = keys::Parse(hotkey_text_);
         const bool has_main = parsed.valid() && std::ranges::any_of(parsed.keys, [](const keys::Key& k) { return !k.modifier; });
-        hotkey_error_ = !parsed.valid() ? parsed.error : has_main ? "" : "Add a key besides the modifiers";
+        hotkey_error_ = !parsed.valid() ? parsed.error : has_main ? "" : TR("Add a key besides the modifiers");
         if (hotkey_error_.empty()) {
             profile.bar_hotkey = parsed.label;
             modules.MarkProfileDirty();
@@ -128,22 +132,26 @@ void SettingsWindow::DrawGeneral(ModuleManager& modules)
         ImGui::PopStyleColor();
     }
 
-    ImGui::TextUnformatted("UI size");
+    ImGui::TextUnformatted(TR("UI size"));
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (ImGui::SliderFloat("##scale", &profile.ui_scale, 0.75f, 2.0f, "%.2fx")) modules.MarkProfileDirty();
 
     if (ui::ToggleSwitch("##labels", &profile.bar_labels)) modules.MarkProfileDirty();
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Names under bar icons");
+    ImGui::TextUnformatted(TR("Names under bar icons"));
     if (ui::ToggleSwitch("##autohide", &profile.bar_autohide)) modules.MarkProfileDirty();
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Hide bar after a click");
+    ImGui::TextUnformatted(TR("Hide bar after a click"));
+    if (ui::ToggleSwitch("##openonstart", &profile.bar_open_on_start)) modules.MarkProfileDirty();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(TR("Show bar at game start"));
 
     ImGui::Spacing();
-    ImGui::SeparatorText("Tips");
-    ui::TextSecondary("While the bar is open, widgets can be dragged to a new place. When it is closed they let every click through to the game.");
+    ImGui::SeparatorText(TR("Tips"));
+    ui::TextSecondary(TR("While the bar is open, widgets can be dragged to a new place. When it is closed they let every click through to the game."));
 }
 
 }

@@ -11,11 +11,13 @@
 #include <gwr/ui/Widgets.h>
 
 #include <imgui_stdlib.h>
+#include <cmath>
 #include <commdlg.h>
 #include <shellapi.h>
 
 #include <algorithm>
 #include <format>
+#include <gwr/I18n.h>
 
 namespace gwr::launcher {
 
@@ -60,9 +62,9 @@ std::string FormatStarted(std::chrono::system_clock::time_point t)
 {
     if (t.time_since_epoch().count() == 0) return {};
     const auto age = std::chrono::duration_cast<std::chrono::minutes>(std::chrono::system_clock::now() - t);
-    if (age.count() < 1) return "started just now";
-    if (age.count() < 60) return std::format("running {} min", age.count());
-    return std::format("running {} h {} min", age.count() / 60, age.count() % 60);
+    if (age.count() < 1) return TR("started just now");
+    if (age.count() < 60) return TRF("running {} min", age.count());
+    return TRF("running {} h {} min", age.count() / 60, age.count() % 60);
 }
 }
 
@@ -107,7 +109,7 @@ void LauncherApp::LoadProfileFromDisk()
         profile_ = std::move(loaded);
     }
     else if (std::filesystem::exists(profile_path_)) {
-        Notify("profile.json could not be read, using defaults: " + error, ui::color::Warning);
+        Notify(TR("profile.json could not be read, using defaults: ") + error, ui::color::Warning);
     }
     if (SyncBundledGamePlugins(profile_)) MarkDirty();
     RefreshGamePluginTiles();
@@ -131,7 +133,7 @@ void LauncherApp::SaveIfDue()
         dirty_ = false;
     }
     else {
-        Notify("Could not save settings", ui::color::Error);
+        Notify(TR("Could not save settings"), ui::color::Error);
         dirty_since_ = Clock::now() + std::chrono::seconds(2);
     }
 }
@@ -204,8 +206,8 @@ void LauncherApp::CollectFinishedActions()
             continue;
         }
         const auto result = it->second.result.get();
-        const auto what = it->second.unload ? "Unload" : "Start";
-        Notify(std::format("{} (PID {}): {}", what, it->first, result.message), result.ok ? ui::color::Success : ui::color::Error);
+        const auto what = it->second.unload ? TR("Unload") : TR("Start");
+        Notify(TRF("{} (PID {}): {}", what, it->first, result.message), result.ok ? ui::color::Success : ui::color::Error);
         if (result.ok && !it->second.unload && profile_.launcher.close_after_inject) PostQuitMessage(0);
         it = pending_.erase(it);
         next_poll_ = Clock::now();
@@ -252,7 +254,7 @@ void LauncherApp::LaunchGame()
     const std::filesystem::path exe(text::Widen(profile_.launcher.gw_path));
     std::error_code ec;
     if (exe.empty() || !std::filesystem::is_regular_file(exe, ec)) {
-        Notify("Gw.exe not found, check the path", ui::color::Error);
+        Notify(TR("Gw.exe not found, check the path"), ui::color::Error);
         return;
     }
     if (launch_.valid()) return;
@@ -260,7 +262,7 @@ void LauncherApp::LaunchGame()
     launch_ = std::async(std::launch::async, [exe, profile = profile_] {
         return LaunchGameWithPlugins(exe, profile);
     });
-    Notify("Starting Guild Wars...", ui::color::Info);
+    Notify(TR("Starting Guild Wars..."), ui::color::Info);
 }
 
 void LauncherApp::BrowsePluginFiles()
@@ -294,9 +296,9 @@ void LauncherApp::ImportPlugins(const std::vector<std::filesystem::path>& files)
     const auto report = ImportGamePlugins(files, profile_);
     RefreshGamePluginTiles();
     MarkDirty();
-    std::string text = std::format("{} plugin(s) imported", report.imported);
-    if (report.replaced) text += std::format(", {} updated", report.replaced);
-    if (report.gmod_imported) text += ", gMod.dll set up";
+    std::string text = TRF("{} plugin(s) imported", report.imported);
+    if (report.replaced) text += TRF(", {} updated", report.replaced);
+    if (report.gmod_imported) text += TR(", gMod.dll set up");
     Notify(text, report.errors.empty() ? ui::color::Success : ui::color::Warning);
     for (const auto& e : report.errors) Notify(e, ui::color::Error);
 }
@@ -338,12 +340,12 @@ void LauncherApp::Frame(const D3D11Window& window)
     options.status = [&](const ModuleInfo& m) -> ui::TileStatus {
         std::error_code ec;
         if (m.game_mod) {
-            if (!std::filesystem::is_regular_file(m.dll, ec)) return {"File missing", ui::color::Error};
+            if (!std::filesystem::is_regular_file(m.dll, ec)) return {TR("File missing"), ui::color::Error};
             if (KindOf(m.dll) == GamePluginKind::Texture && !std::filesystem::is_regular_file(GModDll(), ec))
-                return {"gMod.dll missing (Plugins import)", ui::color::Warning};
-            return {"Loads with Play", ui::color::TextMuted};
+                return {TR("gMod.dll missing (Plugins import)"), ui::color::Warning};
+            return {TR("Loads with Play"), ui::color::TextMuted};
         }
-        if (!m.builtin && !std::filesystem::exists(m.dll)) return {"DLL missing", ui::color::Error};
+        if (!m.builtin && !std::filesystem::exists(m.dll)) return {TR("DLL missing"), ui::color::Error};
         return {};
     };
     if (ui::DrawTileGrid(catalog_, profile_, tiles_, options).profile_changed) MarkDirty();
@@ -351,7 +353,7 @@ void LauncherApp::Frame(const D3D11Window& window)
         ImGui::Spacing();
         for (const auto& e : catalog_errors_) {
             ImGui::PushStyleColor(ImGuiCol_Text, ui::color::Warning);
-            ImGui::TextWrapped("Plugin skipped: %s", e.c_str());
+            ImGui::TextWrapped(TR("Plugin skipped: %s"), e.c_str());
             ImGui::PopStyleColor();
         }
     }
@@ -375,35 +377,49 @@ void LauncherApp::DrawHeader()
     const float logo = 38.0f * s;
     const ImVec2 pos = ImGui::GetCursorScreenPos();
     auto* draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(pos, ImVec2(pos.x + logo, pos.y + logo), ui::color::Accent, 9.0f * s);
-    ImGui::PushFont(ui::GetFonts().bold, 17.0f);
-    const ImVec2 ts = ImGui::CalcTextSize("GW");
-    draw->AddText(ImVec2(pos.x + (logo - ts.x) * 0.5f, pos.y + (logo - ts.y) * 0.5f), ui::color::OnAccent, "GW");
-    ImGui::PopFont();
+    draw->AddRectFilled(pos, ImVec2(pos.x + logo, pos.y + logo), IM_COL32(0x1B, 0x26, 0x3A, 0xFF), 9.0f * s);
+    {   // Swiss-army-knife mark (same motif as assets/branding/logo.png)
+        auto at = [&](float x, float y) { return ImVec2(pos.x + x / 256.0f * logo, pos.y + y / 256.0f * logo); };
+        const ImVec2 pivot = at(70, 176);
+        const struct { float angle, len, width; } tools[] = {{84, 150, 30}, {52, 128, 26}, {22, 112, 28}};
+        for (const auto& t : tools) {
+            const float a = t.angle * 3.14159265f / 180.0f;
+            const ImVec2 dir(std::cos(a), -std::sin(a));
+            const float unit = logo / 256.0f;
+            const ImVec2 tip(pivot.x + dir.x * t.len * unit, pivot.y + dir.y * t.len * unit);
+            draw->AddLine(pivot, tip, IM_COL32(0xE2, 0xE8, 0xF0, 0xFF), t.width * unit * 0.85f);
+        }
+        draw->AddRectFilled(at(44, 160), at(214, 214), IM_COL32(0xE4, 0xA8, 0x34, 0xFF), 24.0f / 256.0f * logo);
+        draw->AddRectFilled(at(44, 160), at(214, 180), IM_COL32(0xF4, 0xC4, 0x60, 0xFF), 20.0f / 256.0f * logo, ImDrawFlags_RoundTop);
+        draw->AddCircleFilled(at(70, 182), 9.0f / 256.0f * logo, IM_COL32(0x3C, 0x2C, 0x14, 0xFF));
+    }
     ImGui::Dummy(ImVec2(logo, logo));
     ImGui::SameLine(0, 12 * s);
 
     ImGui::BeginGroup();
     ui::Heading(kProductName, ui::kFontSizeTitle);
+    ImGui::SameLine(0, 10 * s);
+    ui::TextSecondary("%s", TR("Swiss Army Knife for Guild Wars"));
     int enabled = 0;
     for (const auto& m : catalog_) enabled += profile_.IsEnabled(m.id) ? 1 : 0;
-    ui::TextSecondary("v%s  ·  %d of %zu modules enabled  ·  in game: %s", kVersion, enabled, catalog_.size(),
+    ui::TextSecondary(TR("v%s  ·  %d of %zu modules enabled  ·  in game: %s"), kVersion, enabled, catalog_.size(),
                       profile_.bar_hotkey.c_str());
     ImGui::EndGroup();
 
     const float button = ImGui::GetFrameHeight() * 1.15f;
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    const char* play_label = "Play";
+    const char* play_label = TR("Play");
     const float play_w = ImGui::CalcTextSize(play_label).x + ImGui::GetFontSize() * 1.4f + ImGui::GetStyle().FramePadding.x * 2 + 8 * s;
     const float path_w = std::clamp(ImGui::GetWindowWidth() * 0.28f, 180.0f * s, 360.0f * s);
-    const float right_w = path_w + button + play_w + 24 * s + button * 3 + spacing * 5;
+    const float lang_w = ui::LanguageComboWidth();
+    const float right_w = path_w + button + play_w + 24 * s + button * 3 + spacing * 6 + 12 * s + lang_w;
     ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - right_w);
     const float row_y = ImGui::GetCursorPosY() + (logo - button) * 0.5f;
 
     // Gw.exe path + Play
     ImGui::SetCursorPosY(row_y + (button - ImGui::GetFrameHeight()) * 0.5f);
     ImGui::SetNextItemWidth(path_w);
-    if (ImGui::InputTextWithHint("##gwpath", "Path to Gw.exe", &gw_path_text_)) {
+    if (ImGui::InputTextWithHint("##gwpath", TR("Path to Gw.exe"), &gw_path_text_)) {
         auto trimmed = gw_path_text_;
         std::erase(trimmed, '"');
         profile_.launcher.gw_path = trimmed;
@@ -412,34 +428,42 @@ void LauncherApp::DrawHeader()
     if (ImGui::IsItemHovered() && !gw_path_text_.empty()) ImGui::SetTooltip("%s", gw_path_text_.c_str());
     ImGui::SameLine();
     ImGui::SetCursorPosY(row_y);
-    if (ui::IconButton("##browse", "search", button, "Browse for Gw.exe")) BrowseGamePath();
+    if (ui::IconButton("##browse", "search", button, TR("Browse for Gw.exe"))) BrowseGamePath();
     ImGui::SameLine();
     ImGui::SetCursorPosY(row_y + (button - ImGui::GetFrameHeight()) * 0.5f);
     if (ui::PrimaryButton(play_label, "play", ImVec2(play_w, 0), !profile_.launcher.gw_path.empty() && !launch_.valid())) LaunchGame();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         const auto active = std::ranges::count_if(profile_.launcher.game_plugins, [&](const GamePlugin& p) { return IsGamePluginEnabled(profile_, p.file); });
-        if (profile_.launcher.gw_path.empty()) ImGui::SetTooltip("Set the path to Gw.exe first");
-        else if (active > 0) ImGui::SetTooltip("Start Guild Wars with %d plugin(s)", static_cast<int>(active));
+        if (profile_.launcher.gw_path.empty()) ImGui::SetTooltip(TR("Set the path to Gw.exe first"));
+        else if (active > 0) ImGui::SetTooltip(TR("Start Guild Wars with %d plugin(s)"), static_cast<int>(active));
     }
 
     ImGui::SameLine(0, spacing + 24 * s);
     ImGui::SetCursorPosY(row_y);
     const auto plugin_count = std::ranges::count_if(profile_.launcher.game_plugins, [&](const GamePlugin& p) { return IsGamePluginEnabled(profile_, p.file); });
-    if (ui::IconButton("##plugins", "import", button, "Plugins: import GW Launcher plugins (.tpf, .dll)", plugin_count > 0)) {
+    if (ui::IconButton("##plugins", "import", button, TR("Plugins: import GW Launcher plugins (.tpf, .dll)"), plugin_count > 0)) {
         open_plugins_ = true;
     }
     ImGui::SameLine();
     ImGui::SetCursorPosY(row_y);
-    if (ui::IconButton("##reload", "refresh", button, "Rescan plugins and reload settings")) {
+    if (ui::IconButton("##reload", "refresh", button, TR("Rescan plugins and reload settings"))) {
         ReloadCatalog();
         LoadProfileFromDisk();
         next_poll_ = Clock::now();
-        Notify(std::format("{} modules found", catalog_.size()), ui::color::Info);
+        Notify(TRF("{} modules found", catalog_.size()), ui::color::Info);
     }
     ImGui::SameLine();
     ImGui::SetCursorPosY(row_y);
-    if (ui::IconButton("##folder", "folder", button, "Open the settings folder")) {
+    if (ui::IconButton("##folder", "folder", button, TR("Open the settings folder"))) {
         ShellExecuteW(nullptr, L"open", paths::SettingsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+
+    // Language of the launcher and the in-game overlay, top right corner.
+    ImGui::SameLine(0, spacing + 12 * s);
+    ImGui::SetCursorPosY(row_y + (button - ImGui::GetFrameHeight()) * 0.5f);
+    if (ui::LanguageCombo("##language", &profile_.language, lang_w)) {
+        RefreshGamePluginTiles();  // plugin tile texts are built in the current language
+        MarkDirty();
     }
 }
 
@@ -449,8 +473,29 @@ void LauncherApp::DrawSidebar(float width)
     DrawClients();
 
     if (const auto it = std::ranges::find(catalog_, tiles_.selected, &ModuleInfo::id); it != catalog_.end()) {
-        if (BeginCard("##details", "Details", "info")) {
+        if (BeginCard("##details", TR("Details"), "info")) {
             if (ui::DrawModuleDetails(*it, profile_)) MarkDirty();
+            if (it->id == kMinimalusId) {
+                ImGui::BeginDisabled(!profile_.IsEnabled(kMinimalusId));
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(TR("Style"));
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                const auto current = CurrentMinimalusStyle(profile_);
+                if (ImGui::BeginCombo("##minimalus_style", current.label)) {
+                    for (const auto& style : MinimalusStyles()) {
+                        const bool selected = profile_.launcher.minimalus_style == style.id;
+                        if (ImGui::Selectable(style.label, selected)) {
+                            profile_.launcher.minimalus_style = style.id;
+                            MarkDirty();
+                        }
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", style.help);
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::EndDisabled();
+                ui::TextSecondary("%s", current.help);
+            }
         }
         EndCard();
     }
@@ -461,28 +506,28 @@ void LauncherApp::DrawSidebar(float width)
 
 void LauncherApp::DrawClients()
 {
-    if (BeginCard("##clients", "Guild Wars", "inject")) {
+    if (BeginCard("##clients", TR("Guild Wars"), "inject")) {
         const float s = Scale();
         if (clients_.empty()) {
-            ui::TextSecondary("No Guild Wars client is running. Start the game, it shows up here within a second.");
+            ui::TextSecondary(TR("No Guild Wars client is running. Start the game, it shows up here within a second."));
         }
         for (const auto& c : clients_) {
             ImGui::PushID(static_cast<int>(c.pid));
             const bool busy = pending_.contains(c.pid);
             const ImU32 dot = !c.accessible ? ui::color::Error : c.injected ? ui::color::Success : ui::color::TextMuted;
-            ui::StatusDot(dot, std::format("Guild Wars  ·  PID {}", c.pid).c_str());
+            ui::StatusDot(dot, TRF("Guild Wars  ·  PID {}", c.pid).c_str());
             ImGui::Indent(ImGui::GetTextLineHeight() * 0.6f + ImGui::GetStyle().ItemInnerSpacing.x);
-            const char* state = !c.accessible ? "runs as administrator"
-                                : busy        ? "working..."
-                                : c.injected  ? "GWR Tools active"
-                                : !c.window   ? "starting..."
-                                              : "ready";
+            const char* state = !c.accessible ? TR("runs as administrator")
+                                : busy        ? TR("working...")
+                                : c.injected  ? TR("GWR SAK active")
+                                : !c.window   ? TR("starting...")
+                                              : TR("ready");
             ui::TextSecondary("%s  ·  %s", state, FormatStarted(c.started).c_str());
             const float w = ImGui::GetContentRegionAvail().x;
             if (c.injected) {
-                if (ui::SecondaryButton("Unload", "power", ImVec2(w, 0), !busy)) StartUnload(c.pid);
+                if (ui::SecondaryButton(TR("Unload"), "power", ImVec2(w, 0), !busy)) StartUnload(c.pid);
             }
-            else if (ui::PrimaryButton("Start GWR Tools", "play", ImVec2(w, 0), !busy && c.accessible && c.window)) {
+            else if (ui::PrimaryButton(TR("Start GWR SAK"), "play", ImVec2(w, 0), !busy && c.accessible && c.window)) {
                 StartInject(c.pid);
             }
             ImGui::Unindent(ImGui::GetTextLineHeight() * 0.6f + ImGui::GetStyle().ItemInnerSpacing.x);
@@ -499,19 +544,19 @@ void LauncherApp::DrawClients()
             ui::HelpTooltip(help);
             ImGui::PopID();
         };
-        option("auto", "Start automatically", &profile_.launcher.auto_inject,
-               "While this window is open, GWR Tools starts in every Guild Wars client a few seconds after it appears.");
-        option("close", "Close launcher after start", &profile_.launcher.close_after_inject,
-               "Like the old toolbox launcher: start GWR Tools, then close this window.");
+        option("auto", TR("Start automatically"), &profile_.launcher.auto_inject,
+               TR("While this window is open, GWR SAK starts in every Guild Wars client a few seconds after it appears."));
+        option("close", TR("Close launcher after start"), &profile_.launcher.close_after_inject,
+               TR("Like the old toolbox launcher: start GWR SAK, then close this window."));
     }
     EndCard();
 }
 
 void LauncherApp::DrawBarCard()
 {
-    if (BeginCard("##bar", "Ctrl+F12 bar", "bar")) {
+    if (BeginCard("##bar", TR("Ctrl+F12 bar"), "bar")) {
         const float s = Scale();
-        ui::TextSecondary("Icons of enabled modules, in this order. Drag to reorder.");
+        ui::TextSecondary(TR("Icons of enabled modules: widgets, windows, tools, each sorted by name."));
         auto bar = profile_.BarModules(catalog_);
         const float icon = 34.0f * s;
         auto* draw = ImGui::GetWindowDrawList();
@@ -521,7 +566,7 @@ void LauncherApp::DrawBarCard()
         const int rows = std::max(1, (static_cast<int>(bar.size()) + per_row - 1) / per_row);
         draw->AddRectFilled(strip, ImVec2(strip.x + strip_w, strip.y + rows * (icon + 4 * s) + 4 * s), ui::color::Background, 8 * s);
         ImGui::SetCursorScreenPos(ImVec2(strip.x + 4 * s, strip.y + 4 * s));
-        if (bar.empty()) ui::TextSecondary("  Nothing enabled yet.");
+        if (bar.empty()) ui::TextSecondary(TR("  Nothing enabled yet."));
 
         for (size_t i = 0; i < bar.size(); ++i) {
             if (i % static_cast<size_t>(per_row) != 0) ImGui::SameLine(0, 4 * s);
@@ -533,44 +578,26 @@ void LauncherApp::DrawBarCard()
                 profile_.modules[m.id].visible = !visible;
                 MarkDirty();
             }
-            if (ImGui::BeginDragDropSource()) {
-                ImGui::SetDragDropPayload("GWR_BAR", &i, sizeof(i));
-                ImGui::TextUnformatted(m.name.c_str());
-                ImGui::EndDragDropSource();
-            }
-            if (ImGui::BeginDragDropTarget()) {
-                if (const auto* payload = ImGui::AcceptDragDropPayload("GWR_BAR")) {
-                    const size_t from = *static_cast<const size_t*>(payload->Data);
-                    std::vector<std::string> order;
-                    for (const auto* b : bar) order.push_back(b->id);
-                    const auto moved = order[from];
-                    order.erase(order.begin() + static_cast<std::ptrdiff_t>(from));
-                    order.insert(order.begin() + static_cast<std::ptrdiff_t>(std::min(i, order.size())), moved);
-                    profile_.bar_order = std::move(order);
-                    MarkDirty();
-                }
-                ImGui::EndDragDropTarget();
-            }
             ImGui::PopID();
         }
         ImGui::SetCursorScreenPos(ImVec2(strip.x, strip.y + rows * (icon + 4 * s) + 10 * s));
         ImGui::Dummy(ImVec2(0, 0));
-        ui::TextSecondary("Highlighted = visible / open when the game starts.");
+        ui::TextSecondary(TR("Highlighted = visible / open when the game starts."));
     }
     EndCard();
 }
 
 void LauncherApp::DrawSettingsCard()
 {
-    if (BeginCard("##general", "General", "gear")) {
+    if (BeginCard("##general", TR("General"), "gear")) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Bar hotkey");
+        ImGui::TextUnformatted(TR("Bar hotkey"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-        if (ImGui::InputTextWithHint("##hotkey", "e.g. Strg+F12", &hotkey_text_)) {
+        if (ImGui::InputTextWithHint("##hotkey", TR("e.g. Strg+F12"), &hotkey_text_)) {
             const auto parsed = keys::Parse(hotkey_text_);
             const bool has_main_key = parsed.valid() && std::ranges::any_of(parsed.keys, [](const keys::Key& k) { return !k.modifier; });
-            hotkey_error_ = !parsed.valid() ? parsed.error : has_main_key ? "" : "Add a key besides the modifiers";
+            hotkey_error_ = !parsed.valid() ? parsed.error : has_main_key ? "" : TR("Add a key besides the modifiers");
             if (hotkey_error_.empty()) {
                 profile_.bar_hotkey = parsed.label;
                 MarkDirty();
@@ -583,7 +610,7 @@ void LauncherApp::DrawSettingsCard()
         }
 
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("In-game UI size");
+        ImGui::TextUnformatted(TR("In-game UI size"));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
         if (ImGui::SliderFloat("##scale", &profile_.ui_scale, 0.75f, 2.0f, "%.2fx")) MarkDirty();
@@ -592,17 +619,23 @@ void LauncherApp::DrawSettingsCard()
         if (ui::ToggleSwitch("##s", &profile_.bar_labels)) MarkDirty();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Show names under bar icons");
+        ImGui::TextUnformatted(TR("Show names under bar icons"));
         ImGui::PopID();
         ImGui::PushID("autohide");
         if (ui::ToggleSwitch("##s", &profile_.bar_autohide)) MarkDirty();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Hide bar after a click");
+        ImGui::TextUnformatted(TR("Hide bar after a click"));
+        ImGui::PopID();
+        ImGui::PushID("openonstart");
+        if (ui::ToggleSwitch("##s", &profile_.bar_open_on_start)) MarkDirty();
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(TR("Show bar at game start"));
         ImGui::PopID();
 
         ImGui::Spacing();
-        ui::TextSecondary("Settings: %s", text::Narrow(paths::SettingsDir().wstring()).c_str());
+        ui::TextSecondary(TR("Settings: %s"), text::Narrow(paths::SettingsDir().wstring()).c_str());
     }
     EndCard();
 }
@@ -637,7 +670,7 @@ void LauncherApp::DrawPluginsPopup()
         open_plugins_ = false;
         gw_launcher_dir_ = FindGwLauncherDir();
         gw_launcher_files_ = GwLauncherPlugins(gw_launcher_dir_);
-        ImGui::OpenPopup("Plugins##game");
+        ImGui::OpenPopup(TR("Plugins##game"));
     }
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Always,
@@ -645,17 +678,17 @@ void LauncherApp::DrawPluginsPopup()
     // Height 0 = fit the content every frame, so the list grows after an import.
     ImGui::SetNextWindowSize(ImVec2(std::min(640.0f * s, vp->WorkSize.x - 40 * s), 0), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18 * s, 14 * s));
-    const bool open = ImGui::BeginPopupModal("Plugins##game", nullptr, ImGuiWindowFlags_NoSavedSettings);
+    const bool open = ImGui::BeginPopupModal(TR("Plugins##game"), nullptr, ImGuiWindowFlags_NoSavedSettings);
     ImGui::PopStyleVar();
     if (!open) return;
 
-    ui::TextSecondary("GW Launcher plugins load automatically when you start Guild Wars with Play.");
-    ui::TextSecondary("Texture mods (.tpf, .zip) are loaded by gMod.dll, .dll plugins directly.");
+    ui::TextSecondary(TR("GW Launcher plugins load automatically when you start Guild Wars with Play."));
+    ui::TextSecondary(TR("Texture mods (.tpf, .zip) are loaded by gMod.dll, .dll plugins directly."));
     ImGui::Spacing();
 
     // Import
     ImGui::PushFont(ui::GetFonts().bold, 0.0f);
-    ImGui::TextUnformatted("Import");
+    ImGui::TextUnformatted(TR("Import"));
     ImGui::PopFont();
     std::error_code ec;
     const bool have_gmod = std::filesystem::is_regular_file(GModDll(), ec);
@@ -663,8 +696,8 @@ void LauncherApp::DrawPluginsPopup()
         std::vector<std::filesystem::path> offer = gw_launcher_files_;
         const auto launcher_gmod = gw_launcher_dir_ / L"gMod.dll";
         if (!have_gmod && std::filesystem::is_regular_file(launcher_gmod, ec)) offer.push_back(launcher_gmod);
-        ui::TextSecondary("GW Launcher: %s", text::Narrow(gw_launcher_dir_.wstring()).c_str());
-        const auto label = std::format("Import {} from GW Launcher", gw_launcher_files_.size());
+        ui::TextSecondary(TR("GW Launcher: %s"), text::Narrow(gw_launcher_dir_.wstring()).c_str());
+        const auto label = TRF("Import {} from GW Launcher", gw_launcher_files_.size());
         if (ui::PrimaryButton(label.c_str(), "import", ImVec2(0, 0), !offer.empty())) ImportPlugins(offer);
         if (ImGui::IsItemHovered()) {
             std::string list;
@@ -673,13 +706,13 @@ void LauncherApp::DrawPluginsPopup()
         }
         ImGui::SameLine();
     }
-    if (ui::SecondaryButton("Browse files...", "folder")) BrowsePluginFiles();
+    if (ui::SecondaryButton(TR("Browse files..."), "folder")) BrowsePluginFiles();
     ImGui::SameLine();
-    if (ui::SecondaryButton("Open folder", "folder")) ShellExecuteW(nullptr, L"open", GamePluginsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (ui::SecondaryButton(TR("Open folder"), "folder")) ShellExecuteW(nullptr, L"open", GamePluginsDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 
     ImGui::Spacing();
     ui::StatusDot(have_gmod ? ui::color::Success : ui::color::Warning,
-                  have_gmod ? "gMod.dll ready" : "gMod.dll missing: import it (from GW Launcher or via Browse) to use texture mods");
+                  have_gmod ? TR("gMod.dll ready") : TR("gMod.dll missing: import it (from GW Launcher or via Browse) to use texture mods"));
 
     // Installed plugins
     ImGui::Spacing();
@@ -687,9 +720,9 @@ void LauncherApp::DrawPluginsPopup()
     ImGui::Spacing();
     auto& list = profile_.launcher.game_plugins;
     ImGui::PushFont(ui::GetFonts().bold, 0.0f);
-    ImGui::Text("Installed (%d)", static_cast<int>(list.size()));
+    ImGui::Text(TR("Installed (%d)"), static_cast<int>(list.size()));
     ImGui::PopFont();
-    if (list.empty()) ui::TextSecondary("No plugins yet.");
+    if (list.empty()) ui::TextSecondary(TR("No plugins yet."));
 
     std::string remove;
     const float list_h = std::min(ImGui::GetFrameHeightWithSpacing() * static_cast<float>(std::max<size_t>(list.size(), 1)) + 8 * s,
@@ -698,32 +731,36 @@ void LauncherApp::DrawPluginsPopup()
                                            ImVec2(0, list_h))) {
         ImGui::TableSetupColumn("on", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("info", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Texture mod  ·  999.9 MB").x);
+        ImGui::TableSetupColumn("info", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(TR("Texture mod  ·  999.9 MB")).x);
         ImGui::TableSetupColumn("del", ImGuiTableColumnFlags_WidthFixed);
+        bool minimalus_shown = false;
         for (auto& p : list) {
+            const bool minimalus = MinimalusPartOf(p.file) != MinimalusPart::None;
+            if (minimalus && std::exchange(minimalus_shown, true)) continue;  // the packs share one row
             ImGui::PushID(p.file.c_str());
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            bool& on = profile_.modules[GamePluginId(p.file)].enabled;
-            if (ui::ToggleSwitch("##on", &on, on ? "Loads when the game starts" : "Disabled")) MarkDirty();
+            bool& on = profile_.modules[minimalus ? std::string(kMinimalusId) : GamePluginId(p.file)].enabled;
+            if (ui::ToggleSwitch("##on", &on, on ? TR("Loads when the game starts") : TR("Disabled"))) MarkDirty();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             const auto path = GamePluginsDir() / text::Widen(p.file);
             const bool exists = std::filesystem::is_regular_file(path, ec);
             if (!exists) ImGui::PushStyleColor(ImGuiCol_Text, ui::color::Error);
-            ImGui::TextUnformatted(p.file.c_str());
+            if (minimalus) ImGui::Text("Minimalus UI  ·  %s", CurrentMinimalusStyle(profile_).label);
+            else ImGui::TextUnformatted(p.file.c_str());
             if (!exists) ImGui::PopStyleColor();
-            if (!exists && ImGui::IsItemHovered()) ImGui::SetTooltip("File missing: %s", text::Narrow(path.wstring()).c_str());
+            if (!exists && ImGui::IsItemHovered()) ImGui::SetTooltip(TR("File missing: %s"), text::Narrow(path.wstring()).c_str());
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
             const auto size_mb = exists ? static_cast<double>(std::filesystem::file_size(path, ec)) / (1024.0 * 1024.0) : 0.0;
-            ui::TextSecondary("%s  ·  %.1f MB", KindLabel(KindOf(path)), size_mb);
+            ui::TextSecondary(TR("%s  ·  %.1f MB"), KindLabel(KindOf(path)), size_mb);
             ImGui::TableNextColumn();
             if (IsBundledGamePlugin(p.file)) {
-                ui::IconButton("##del", "lock", ImGui::GetFrameHeight(), "Ships with GWR Tools: switch it off instead", false,
+                ui::IconButton("##del", "lock", ImGui::GetFrameHeight(), TR("Ships with GWR SAK: switch it off instead"), false,
                                ui::color::TextMuted);
             }
-            else if (ui::IconButton("##del", "trash", ImGui::GetFrameHeight(), "Remove (deletes the imported copy)")) {
+            else if (ui::IconButton("##del", "trash", ImGui::GetFrameHeight(), TR("Remove (deletes the imported copy)"))) {
                 remove = p.file;
             }
             ImGui::PopID();
@@ -733,13 +770,13 @@ void LauncherApp::DrawPluginsPopup()
     if (!remove.empty() && RemoveGamePlugin(profile_, remove)) {
         RefreshGamePluginTiles();
         MarkDirty();
-        Notify(remove + " removed", ui::color::Info);
+        Notify(TRF("{} removed", remove), ui::color::Info);
     }
 
     ImGui::Spacing();
     const float close_w = 110 * s;
     ImGui::SetCursorPosX(ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - close_w);
-    if (ui::SecondaryButton("Close", {}, ImVec2(close_w, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ui::SecondaryButton(TR("Close"), {}, ImVec2(close_w, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -755,11 +792,11 @@ int RunInjectCommand(DWORD pid, bool quiet)
         if (r.ok) ++injected;
         else errors.push_back(std::format("PID {}: {}", c.pid, r.message));
     }
-    if (clients.empty()) errors.emplace_back("No Guild Wars client is running.");
+    if (clients.empty()) errors.emplace_back(TR("No Guild Wars client is running."));
     if (!errors.empty() && !quiet) {
         std::string text;
         for (const auto& e : errors) text += e + "\n";
-        MessageBoxW(nullptr, text::Widen(text).c_str(), L"GWR Tools", MB_ICONWARNING | MB_OK);
+        MessageBoxW(nullptr, text::Widen(text).c_str(), L"GWR SAK", MB_ICONWARNING | MB_OK);
     }
     return errors.empty() ? 0 : 1;
 }

@@ -10,7 +10,7 @@ namespace gwr::paths {
 std::filesystem::path ModuleDir(void* module)
 {
     if (!module) {
-        // The binary this code is linked into: GWR-Tools.exe in the launcher, gwr_core.dll in the game.
+        // The binary this code is linked into: GWR-SAK.exe in the launcher, gwr_core.dll in the game.
         HMODULE self = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                            reinterpret_cast<LPCWSTR>(&ModuleDir), &self);
@@ -45,7 +45,12 @@ std::filesystem::path SettingsDir(void* module)
     else {
         PWSTR local = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local))) {
-            dir = std::filesystem::path(local) / L"GWR-Tools";
+            dir = std::filesystem::path(local) / L"GWR-SAK";
+            // Rebrand from "GWR-Tools": carry the old settings over once.
+            const auto old_dir = std::filesystem::path(local) / L"GWR-Tools";
+            if (!std::filesystem::exists(dir, ec) && std::filesystem::exists(old_dir, ec)) {
+                std::filesystem::rename(old_dir, dir, ec);
+            }
             CoTaskMemFree(local);
         }
         else {
