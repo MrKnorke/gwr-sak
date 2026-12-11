@@ -19,10 +19,9 @@ enum class Language { English, German };
 void SetLanguage(Language language);
 [[nodiscard]] Language Current();
 
-// "en" / "de"; anything else (including "") is the Windows display language.
+// "en" / "de"; anything else (including "") is English, the first-start default.
 [[nodiscard]] Language FromCode(std::string_view code);
 [[nodiscard]] const char* Code(Language language);
-[[nodiscard]] Language SystemLanguage();
 
 // Translation for the current language. The result stays valid while `english` does
 // (or for the whole process when it is a cached "##" label).

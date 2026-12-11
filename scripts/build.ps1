@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-  Configures, builds and tests GWR SAK, then stages dist\GWR-SAK (and a zip).
+  Configures, builds and tests GWR SAK, then stages dist\GWR-SAK (and a zip) and copies
+  GWR-SAK.exe into the repo root.
 .EXAMPLE
   .\scripts\build.ps1
   .\scripts\build.ps1 -Config Debug -NoTests
@@ -105,6 +106,22 @@ try {
             Write-Warning ("In use, replaced side by side (restart the launcher / Guild Wars to pick them up): " + ($locked -join ', '))
         }
     }
+
+    # Finally put a copy of the launcher into the repo root. If it is running from there it cannot be
+    # overwritten, so it is renamed aside (*.old, removed on the next run) like in Sync-Package.
+    $rootExe = Join-Path $root 'GWR-SAK.exe'
+    Get-ChildItem $root -File -Filter 'GWR-SAK.exe.*.old' | ForEach-Object {
+        try { Remove-Item -LiteralPath $_.FullName -Force } catch { }
+    }
+    try {
+        Copy-Item "build/$preset/bin/GWR-SAK.exe" $rootExe -Force
+    }
+    catch {
+        Rename-Item -LiteralPath $rootExe -NewName "GWR-SAK.exe.$([DateTime]::Now.Ticks).old"
+        Copy-Item "build/$preset/bin/GWR-SAK.exe" $rootExe -Force
+        Write-Warning 'GWR-SAK.exe in the repo root was running; restart it to use the new build.'
+    }
+    Write-Host "Copied:   $rootExe"
 }
 finally {
     Pop-Location

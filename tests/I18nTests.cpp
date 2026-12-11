@@ -60,5 +60,5 @@ TEST_CASE("Language codes")
     CHECK(i18n::FromCode("de") == i18n::Language::German);
     CHECK(i18n::FromCode("en") == i18n::Language::English);
     CHECK(std::string_view(i18n::Code(i18n::Language::German)) == "de");
-    CHECK(i18n::FromCode("") == i18n::SystemLanguage());
+    CHECK(i18n::FromCode("") == i18n::Language::English);
 }

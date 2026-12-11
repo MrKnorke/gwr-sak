@@ -674,6 +674,27 @@ struct SalvageCandidate {
     inv::Rarity rarity = inv::Rarity::White;
     bool proceed = true;
     std::string wiki_name;  // English, for the wiki
+    // Names are decoded by the game in the background: until then they are empty, so keep the
+    // encoded strings and decode again while drawing.
+    std::wstring name_enc;
+    std::wstring wiki_enc;
+    uint32_t model_id = 0;
+    bool name_final = false;
+
+    void ResolveNames()
+    {
+        if (!name_final && !name_enc.empty()) {
+            if (const std::string& decoded = game_text::Decode(name_enc); !decoded.empty()) {
+                name = decoded;
+                name_final = true;
+            }
+        }
+        if (name.empty()) name = std::format("Item {}", model_id);
+        if (wiki_name.empty() && !wiki_enc.empty()) {
+            const std::string& w = game_text::Decode(wiki_enc, game_text::kEnglish);
+            if (!w.empty() && w != " ") wiki_name = w;
+        }
+    }
 };
 
 enum class OverviewView : int { Bags, Storage, Materials, Everything };
@@ -1550,7 +1571,14 @@ private:
                 if (lesser && f.rarity == inv::Rarity::Blue && !f.identified) continue;
                 // Keep the tick of items already listed.
                 const auto old = std::ranges::find(salvage_list_, item->item_id, &SalvageCandidate::item_id);
-                list.push_back({item->item_id, bag_id, item->slot, ItemName(item), f.rarity, old == salvage_list_.end() || old->proceed, WikiName(item)});
+                SalvageCandidate c{item->item_id, bag_id, item->slot, {}, f.rarity, old == salvage_list_.end() || old->proceed};
+                const wchar_t* enc = item->complete_name_enc ? item->complete_name_enc : item->name_enc;
+                if (enc) c.name_enc = enc;
+                const wchar_t* wiki = item->GetIsStackable() && item->single_item_name && *item->single_item_name ? item->single_item_name : item->name_enc;
+                if (wiki) c.wiki_enc = wiki;
+                c.model_id = item->model_id;
+                c.ResolveNames();
+                list.push_back(std::move(c));
             }
         }
         salvage_list_ = std::move(list);
@@ -1601,6 +1629,7 @@ private:
         const float list_h = std::min(360.0f, (ImGui::GetFrameHeightWithSpacing()) * static_cast<float>(salvage_list_.size() + 1)) * sdk::Scale();
         if (ImGui::BeginChild("##list", ImVec2(420.0f * sdk::Scale(), std::max(list_h, ImGui::GetFrameHeight())), ImGuiChildFlags_Borders)) {
             for (auto& it : salvage_list_) {
+                it.ResolveNames();
                 ImGui::PushID(static_cast<int>(it.item_id));
                 ImGui::PushStyleColor(ImGuiCol_Text, RarityColor(it.rarity));
                 ImGui::Checkbox(it.name.c_str(), &it.proceed);
@@ -1652,6 +1681,34 @@ private:
         return kit;
     }
 
+    // An item is only handed to the game while it sits in its bag slot: the game asserts
+    // ("targetInventoryId") and crashes on a salvage target that has left its inventory.
+    static bool InBagSlot(const GW::Item* item)
+    {
+        if (!item || !item->bag || !item->bag->IsInventoryBag()) return false;
+        const auto& items = item->bag->items;
+        return item->slot < items.size() && items[item->slot] == item;
+    }
+
+    static bool StartSalvageChecked(const GW::Item* kit, const GW::Item* item)
+    {
+        if (!InBagSlot(kit) || !InBagSlot(item) || kit == item || item->equipped) return false;
+        return GW::Items::SalvageStart(kit->item_id, item->item_id);
+    }
+
+    // A salvage window open for an item other than keep_item is left over from the item before; the
+    // game starts no other salvage while it is open. Closes it; true while it is still open.
+    bool CloseStaleSalvageSession(uint32_t keep_item)
+    {
+        const auto* info = GW::Items::GetSalvageSessionInfo();
+        if (!info || info->item_id == keep_item) return false;
+        if (Clock::now() - stale_cancel_at_ > std::chrono::milliseconds(300)) {
+            GW::Items::SalvageSessionCancel();
+            stale_cancel_at_ = Clock::now();
+        }
+        return true;
+    }
+
     void ContinueSalvage()
     {
         if (cancel_salvage_) {
@@ -1665,18 +1722,23 @@ private:
         if (pending_item_) {
             const GW::Item* item = GW::Items::GetItemById(pending_item_);
             if (item && item->quantity == pending_quantity_) {
-                // Still waiting. Expert kits open the salvage window: take the materials.
-                if (const auto* info = GW::Items::GetSalvageSessionInfo(); info && !materials_chosen_) {
-                    if (info->item_id != pending_item_) {
-                        StopSalvage(sdk::LogLevel::Warn, TR("The game opened a salvage window for another item"));
-                        return;
-                    }
+                // Still on its way. As in GWToolbox, each unit gets exactly one SalvageStart: sending it
+                // again while the game is still busy with the item trips its "targetInventoryId" assertion
+                // (crash, 2026-12-11). No answer within 5 s ends Salvage all instead.
+                const auto* info = GW::Items::GetSalvageSessionInfo();
+                if (info && info->item_id != pending_item_) {
+                    StopSalvage(sdk::LogLevel::Warn, TR("The game opened a salvage window for another item"));
+                    return;
+                }
+                // Expert kits open the salvage window: take the materials. Like GWToolbox, ask again while
+                // the window stays open; a choice sent before the window is ready is lost.
+                if (info && Clock::now() - materials_at_ > std::chrono::milliseconds(250)) {
                     if (!GW::Items::SalvageMaterials()) {
                         StopSalvage(sdk::LogLevel::Warn, TR("Could not choose materials in the salvage window"));
                         return;
                     }
-                    materials_chosen_ = true;
                     pending_at_ = Clock::now();
+                    materials_at_ = Clock::now();
                 }
                 // Lesser kit on an item with upgrades: confirm "you can only salvage materials with a lesser salvage kit".
                 if (auto* prompt = GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true)) {
@@ -1691,12 +1753,22 @@ private:
             }
             ++salvaged_;
             pending_item_ = 0;
+            session_wait_since_ = Clock::now();
+        }
+        // The game takes one salvage at a time: close the last item's window (it stays open after the
+        // last of a stack) before the next item starts. A stack's next unit can use the same window.
+        // Never start into a window that is still open: stop if it does not close.
+        if (!salvage_list_.empty() && CloseStaleSalvageSession(salvage_list_.front().item_id)) {
+            if (Clock::now() - session_wait_since_ > std::chrono::seconds(2)) {
+                StopSalvage(sdk::LogLevel::Warn, TR("The game opened a salvage window for another item"));
+            }
+            return;
         }
         // Next ticked item that is still where it was.
         while (!salvage_list_.empty()) {
             const auto next = salvage_list_.front();
             const GW::Item* item = GW::Items::GetItemById(next.item_id);
-            if (!next.proceed || !item || IsStarred(item) || !item->bag || !item->bag->IsInventoryBag()) {
+            if (!next.proceed || !item || IsStarred(item) || !InBagSlot(item)) {
                 salvage_list_.erase(salvage_list_.begin());
                 continue;
             }
@@ -1717,9 +1789,10 @@ private:
             pending_item_ = item->item_id;
             pending_quantity_ = item->quantity;
             pending_at_ = Clock::now();
-            materials_chosen_ = false;
+            materials_at_ = {};
             if (item->quantity <= 1) salvage_list_.erase(salvage_list_.begin());  // stacks stay until used up
-            if (!GW::Items::SalvageStart(kit->item_id, item->item_id)) {
+            if (!StartSalvageChecked(kit, item)) {
+                pending_item_ = 0;
                 StopSalvage(sdk::LogLevel::Warn, TR("The game refused to start salvaging"));
             }
             return;
@@ -2042,6 +2115,12 @@ private:
         if (!InSalvageBag(item) || item->item_id == ToolKit()) return false;
         if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_SHIFT) < 0 || GetKeyState(VK_MENU) < 0) return false;
         const auto state = action->current_state;
+        // Pressing on an item that cannot be salvaged (runes, inscriptions, materials...) ends Keep
+        // salvaging before the game picks it up: dragging such an item while it was on crashed the game.
+        if (state == GW::UI::UIPacket::ActionState::MouseDown && repeat_kit_ && !ident_kit_ && !KitKind(item) && !IsSalvagable(item)) {
+            StopRepeat(sdk::LogLevel::Info, TRF("{} cannot be salvaged: stopped salvaging", DisplayName(item)));
+            return false;
+        }
         if (state == GW::UI::UIPacket::ActionState::MouseDoubleClick) {
             status->blocked = true;  // a quick second click must not use or equip the item
             return true;
@@ -2068,10 +2147,25 @@ private:
             sdk::Toast(sdk::LogLevel::Warn, TR("Customized items and weapon sets are not salvaged"));
             return;
         }
-        if (RepeatPending()) {
-            if (GW::Items::GetSalvageSessionInfo()) sdk::Toast(sdk::LogLevel::Info, TR("Finish the salvage window first"));
+        // Anything else that cannot be salvaged ends Keep salvaging, as if you had put the kit away.
+        if (!IsSalvagable(item)) {
+            StopRepeat(sdk::LogLevel::Info, TRF("{} cannot be salvaged: stopped salvaging", DisplayName(item)));
             return;
         }
+        // The game takes one salvage at a time: while the last one is on its way (or its window is
+        // open) the click waits in line and starts the moment the game is done, instead of being lost.
+        if (RepeatPending() || !repeat_queue_.empty()) {
+            const auto queued = std::ranges::count(repeat_queue_, item->item_id) + (item->item_id == repeat_pending_item_ ? 1 : 0);
+            if (queued >= std::max<int>(item->quantity, 1) || repeat_queue_.size() >= 100) return;  // already in line
+            repeat_queue_.push_back(item->item_id);
+            repeat_waiting_ = repeat_queue_.size();
+            return;
+        }
+        StartRepeatSalvage(item);
+    }
+
+    void StartRepeatSalvage(const GW::Item* item)
+    {
         const GW::Item* kit = RepeatKit();
         if (!kit) {
             StopRepeat(sdk::LogLevel::Warn, TR("Out of salvage kits"));
@@ -2079,10 +2173,23 @@ private:
         }
         SetRepeatPending(item);
         ++repeat_count_;
-        if (!GW::Items::SalvageStart(kit->item_id, item->item_id)) {
+        if (!StartSalvageChecked(kit, item)) {
             repeat_pending_item_ = 0;
             --repeat_count_;
             sdk::Toast(sdk::LogLevel::Warn, TR("The game refused to salvage this item"));
+        }
+    }
+
+    // Next item in line, once the last salvage is done. Game thread (Update).
+    void ContinueRepeatQueue()
+    {
+        while (repeat_kit_ && !repeat_queue_.empty() && !RepeatPending()) {
+            const uint32_t id = repeat_queue_.front();
+            repeat_queue_.erase(repeat_queue_.begin());
+            repeat_waiting_ = repeat_queue_.size();
+            const GW::Item* item = GW::Items::GetItemById(id);
+            if (!item || !InSalvageBag(item) || IsStarred(item) || item->customized || item->equipped || !IsSalvagable(item)) continue;
+            StartRepeatSalvage(item);
         }
     }
 
@@ -2091,17 +2198,31 @@ private:
         repeat_pending_item_ = item->item_id;
         repeat_pending_quantity_ = item->quantity;
         repeat_pending_at_ = Clock::now();
+        repeat_done_at_ = {};
     }
 
-    // The last salvage is still on its way, or its salvage window is open.
-    bool RepeatPending() const
+    // Lesser kit on an item with upgrades: "you can only salvage materials with a lesser salvage kit".
+    static bool LesserKitPromptOpen() { return GW::UI::GetMultilineTextFrameByEncodedString(L"\x7c82\x10a", true) != nullptr; }
+
+    // The last salvage is still on its way, or its salvage window (or the lesser kit's question) is open.
+    // No fixed wait: done as soon as the item is gone or its stack shrank.
+    bool RepeatPending()
     {
         if (!repeat_pending_item_) return false;
+        const auto now = Clock::now();
+        const auto* info = GW::Items::GetSalvageSessionInfo();
+        const bool window = info && info->item_id == repeat_pending_item_;
         const GW::Item* item = GW::Items::GetItemById(repeat_pending_item_);
-        if (!item || item->quantity != repeat_pending_quantity_) return false;
-        const auto age = Clock::now() - repeat_pending_at_;
-        if (age < std::chrono::seconds(1)) return true;
-        return GW::Items::GetSalvageSessionInfo() != nullptr && age < std::chrono::seconds(30);
+        if (!item || item->quantity != repeat_pending_quantity_) {
+            // Salvaged. Give its salvage window a moment to close before the next one starts.
+            if (repeat_done_at_ == Clock::time_point{}) repeat_done_at_ = now;
+            if (window && now - repeat_done_at_ < std::chrono::milliseconds(500)) return true;
+            repeat_pending_item_ = 0;
+            return false;
+        }
+        const auto age = now - repeat_pending_at_;
+        if (window || LesserKitPromptOpen()) return age < std::chrono::seconds(30);  // you choose in the game's window
+        return age < std::chrono::seconds(5);                                         // no answer from the game yet (GWToolbox: 5 s)
     }
 
     // The kit in hand, or the next one of the same kind once it is used up.
@@ -2130,7 +2251,11 @@ private:
             StopRepeat(sdk::LogLevel::Info, {});
             return;
         }
-        if (!RepeatKit()) StopRepeat(sdk::LogLevel::Warn, TR("Out of salvage kits"));
+        if (!RepeatKit()) {
+            StopRepeat(sdk::LogLevel::Warn, TR("Out of salvage kits"));
+            return;
+        }
+        ContinueRepeatQueue();
     }
 
     void StopRepeat(sdk::LogLevel level, const std::string& message)
@@ -2139,6 +2264,8 @@ private:
         repeat_kit_ = 0;
         repeat_kind_ = 0;
         repeat_pending_item_ = 0;
+        repeat_queue_.clear();
+        repeat_waiting_ = 0;
         if (!message.empty()) sdk::Toast(level, TRF("{} ({} item{} salvaged)", message, repeat_count_, repeat_count_ == 1 ? "" : "s"));
     }
 
@@ -2147,8 +2274,10 @@ private:
     {
         if (!ToolActive()) return;
         const float s = sdk::Scale();
-        const std::string text = ident_kit_ ? std::format("Identifying ({}) - right-click to stop", ident_count_)
-                                            : std::format("Salvaging ({}) - right-click to stop", repeat_count_);
+        const size_t waiting = repeat_waiting_;
+        const std::string text = ident_kit_   ? std::format("Identifying ({}) - right-click to stop", ident_count_)
+                                 : waiting ? TRF("Salvaging ({}, {} waiting) - right-click to stop", repeat_count_, waiting)
+                                           : TRF("Salvaging ({}) - right-click to stop", repeat_count_);
         const ImVec2 mouse = ImGui::GetIO().MousePos;
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
         const ImVec2 p(mouse.x + 22.0f * s, mouse.y + 20.0f * s);
@@ -3896,6 +4025,9 @@ private:
     uint32_t repeat_pending_item_ = 0;
     uint16_t repeat_pending_quantity_ = 0;
     Clock::time_point repeat_pending_at_{};
+    Clock::time_point repeat_done_at_{};       // when the pending item was seen salvaged
+    std::vector<uint32_t> repeat_queue_;       // clicked while the last salvage was still running
+    size_t repeat_waiting_ = 0;                // repeat_queue_.size(), for the badge (drawn on another thread)
 
     uint32_t ident_kit_ = 0;  // Keep identifying is on while this is set
     size_t ident_count_ = 0;
@@ -3995,8 +4127,10 @@ private:
     size_t salvaged_ = 0;
     uint32_t pending_item_ = 0;
     uint16_t pending_quantity_ = 0;
-    bool materials_chosen_ = false;
+    Clock::time_point materials_at_{};
     Clock::time_point pending_at_{};
+    Clock::time_point session_wait_since_{};
+    Clock::time_point stale_cancel_at_{};
 
     SortTarget sort_request_ = SortTarget::None;
     SortTarget sort_target_ = SortTarget::None;

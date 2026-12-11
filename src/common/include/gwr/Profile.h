@@ -37,6 +37,7 @@ struct LauncherPrefs {
     std::string gw_path;             // Gw.exe started by the launcher's Play button
     std::vector<GamePlugin> game_plugins;  // loaded into Gw.exe by the Play button, in this order
     std::string minimalus_style = "gwr";   // "classic", "gwr" or "gwr-gold": which Minimalus UI packs the combined tile loads
+    bool igmm = false;               // In-game Mission Maps texture mod (part of the World Map module), loaded by Play
     WindowPlacement window;
 };
 
@@ -49,7 +50,7 @@ struct Profile {
     bool bar_autohide = false;
     bool bar_open_on_start = true;  // show the bar when the game starts
     float ui_scale = 1.0f;
-    std::string language;  // "de" / "en" for launcher and overlay; empty = Windows display language
+    std::string language;  // "de" / "en" for launcher and overlay; empty = English (first start)
     std::string settings_filter = "all";  // filter chip of the in-game settings window
     std::map<std::string, ModuleState> modules;
     LauncherPrefs launcher;

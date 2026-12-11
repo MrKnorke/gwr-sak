@@ -32,53 +32,108 @@ Kommandozeile im Stil des alten Launchers:
 - Bei ausgeblendeter Spiel-UI (Strg+Shift+H) und in Zwischensequenzen ist auch GWR SAK ausgeblendet.
 - Module, die im Spiel handeln (Healpad), pausieren automatisch in **PvP**, auf Ladebildschirmen und in der Charakterauswahl.
 
+### Sprache und Texturmods
+
+- Die Oberfläche ist **Deutsch und Englisch**.
+- Mitgeliefert (als dauerhafte Launcher-Plugins): vier Texturmods samt `gMod.dll`, darunter Minimalus UI v2.1 und die **GWR-Erweiterung** dazu (stellt Elemente um, die Minimalus unverändert lässt, z. B. den Waffensatz-Slot).
+
 ### Module
+
+Nach Kategorien geordnet. „Art“ ist die Kachel-Kategorie im Launcher (Widget, Fenster, Tool).
+
+#### Zeit und Läufe
 
 | Modul | Art | Inhalt |
 |---|---|---|
-| Clock | Widget | Uhrzeit, 12/24 h, optional Sekunden |
-| Instance Timer | Widget | Zeit seit Betreten der Karte (Run-Timer) |
-| Objective Timer | Fenster | Zeiten je Missionsziel (Start/Ende/Dauer) für DoA, FoW, UW, Deep, Urgoz, Dungeons und ToPK, Verlauf früherer Runs (gespeichert unter `runs`), Klick sendet die Zeiten in den Gruppenchat, optional eigenes Fenster für den aktuellen Run und automatisches /age; kein LiveSplit |
-| Target | Widget | HP des Ziels in %, absolut wenn bekannt, Balken; Gegenstände und Objekte mit Namen |
-| Countdown & Stopwatch | Fenster | Timer aus dem GWR Hub: Presets 30s–30m, ±-Schritte, Ton alle 30 s und bei 00:00 |
-| Notes | Fenster | Eigene Notizen, automatisch gespeichert |
-| Info | Tool | Karte, Distrikt, Positionen, IDs (Klick kopiert) |
-| Skillbar | Widget | Recharge-Zeiten auf der Skillleiste, Färbung nach Restdauer des Effekts, optionaler Effekt-Monitor je Skill |
-| Effect Durations | Widget | Restzeit auf den Effekt-Icons, Timer für eigene Geister (Bloodsong, Pain, Vampirism …), Vanquish-Zähler auf dem Hard-Mode-Icon, Korrektur der Aspekte (Urgoz/Deep) |
-| Bonds | Widget | Gehaltene Verzauberungen und Refrains je Gruppenmitglied neben dem Gruppenfenster; Klick wirkt, erneuter Klick entfernt |
-| Target Info | Fenster | Ziel im Guild Wars Wiki: Infobox, Skills mit Icons, Drops, Rüstung, Notizen |
-| Travel | Fenster | Außenposten suchen, Distrikt, Favoriten, Neuversuch bei vollem Distrikt, Zaishen-Knöpfe, Urgoz/Deep per Passierschein, nächster Außenposten, `/tp <Name oder Alias> [ae/ee/de/…]`, `/tp outpost\|zm\|zb\|zv\|zc\|urgoz\|deep\|stop`, `/zm travel` |
-| Pcons | Fenster | Hält gewählte Verbrauchsgüter aktiv (Cons, Süßigkeiten, Alkohol, Lunars, Stadt-Speedboost, XP-Rollen), füllt im Außenposten aus der Truhe nach, Auswahl pro Charakter |
-| Builds | Fenster | Team-Builds: in den Gruppenchat posten, laden, Pcons je Build, Import `[Name;Code]` aus der Zwischenablage |
-| Hero Builds | Fenster | Heldenteams: Helden hinzufügen, Templates laden, Verhalten setzen, Normal/Hard Mode |
-| Hotkeys | Fenster | Eigene Tasten/Maustasten: Chat, Item, Buff ab/an, NPC anvisieren, Laufen, Dialog, Modul zeigen, Pcons, Build, Helden flaggen, Ausrüstung anlegen, Spieltasten senden, Tier-Befehle, Gruppen an/aus; Bedingung „in Reichweite eines NPCs“; Hotkeys lassen sich in Gruppen ordnen |
-| Alcohol | Widget | Restzeit der aktuellen Alkoholstufe (Lunars und Salate werden herausgefiltert) |
-| Latency | Widget | Aktueller und durchschnittlicher Ping, `/ping` postet ihn im Gruppenchat |
-| Distance | Widget | Entfernung zum Ziel in % des Kompassradius und in Spieleinheiten, Farbe je Reichweite (angrenzend, nah, Bereich, Hörweite, Zauber, Geist) |
-| Server Info | Widget | IP-Adresse des Spielservers und sein Standort (ipapi.co, Ersatz ipwho.is; je Server gemerkt) |
-| Skill Monitor | Widget | Die letzten Skills jedes Gruppenmitglieds neben dem Gruppenfenster, Rahmen nach Ausgang (fertig, wirkt, abgebrochen, unterbrochen), Wirkbalken für lange Zauber |
-| Vanquish | Widget | Besiegte und verbleibende Gegner beim Vanquishen im Hard Mode |
-| Damage | Widget | Schaden und Heilung je Gruppenmitglied als Balken am Gruppenfenster, DPS, `/dmg` Rangliste |
-| Party Statistics | Fenster | Wie oft jedes Gruppenmitglied welchen Skill im Lauf benutzt hat (Anzahl und Prozent), Strg+Klick oder `/skillstats [reset \| <Mitglied> [<Skill>]]` postet es im Gruppenchat |
-| Daily Quests | Fenster | Zaishen Mission/Bounty/Combat/Vanquish, Wanted, Vanguard, Nicholas, Wochenboni für die nächsten Tage; `/zm /zb /zc /zv /nicholas /weekly [tomorrow]` |
-| Chat Commands | Tool | `/chest /deposit /withdraw /dialog /target /dropbuff /hm /nm /tick /enter /leave /load /scwiki /resize /fps /show /hide /gwr`, `/gwrhelp` |
-| Minimap | Widget | Ersetzt den Kompass des Spiels (der dabei ausgeblendet wird): begehbares Gebiet, Agenten nach Art, Reichweitenkreise, Pings und Zeichnungen der Gruppe (Klick pingt, Ziehen zeichnet, beides an die Gruppe), Quest-Markierung und Heldenflaggen, Kreise gegnerischer (optional eigener) Flächeneffekte, eigene Markierungen und Linien je Karte (Umschalt+Klick / Umschalt+Ziehen), Weg zur aktiven Quest-Markierung, Kameradrehung, Mausrad-Zoom, Klick zum Anvisieren |
-| Mission Map | Widget | Missionskarte (U): Agenten, Kompassradius, Klick zum Anvisieren, begehbares Gelände (Rest abgedunkelt, Rand umrandet), eigene Routen je Karte per Rechtsklick, Linie zur aktiven Quest-Markierung entlang des kürzesten begehbaren Wegs (Wegfindung wie GWToolbox) |
-| World Map | Widget | Weltkarte (M) mit GWToolbox' World Map und Cartographer vereint: alle Außenposten und Gebiete aufgedeckt; noch nicht erkundete Felder des Kontinents (plus nur per Tor-Glitch bzw. gar nicht erkundbare), Erkundung in % je Gebiet und Kontinent, auf der aktuellen Karte die lohnenden Standfelder mit Weg zum besten; begehbares Gelände aller Missionen (optional aller Gebiete) direkt aus `Gw.dat`; Elite-Skill-Bosse als Skill-Icons nach Profession/Kampagne mit allen erbeutbaren Skills und Drops (Wiki); grüne (einzigartige) Gegenstände je Gebiet und am Boss; Questgeber mit „!“ (pro Charakter gemerkt); alle Questziele des Logs (genau, zuletzt gesehen oder Zielgebiet) mit Weg zur aktiven Quest, Klick = aktive Quest; Reiseportale, Routen aus der Mission Map, Ortsnamen, gesperrte Gebiete, eigene Position, Strg+Klick reist; Panel auf der Karte mit Ebenen und Suche (Skill, Boss, Gegenstand, Gebiet); eigene Marker per Shift+Klick (auf einen Ort, ein Elite-Skill-Icon oder einen grünen Ring; Shift+Klick auf den Marker entfernt ihn; auch über Rechtsklick-Menü und Klick auf einen Suchtreffer), im Panel als Tabelle mit Gebiet, Elite-Skill und Gegenständen |
-| Market | Fenster | Artikel und Kauf-/Verkaufsangebote von gwmarket.net, live, mit Favoriten |
-| Inventory Manager | Fenster | Inventarübersicht (`/inventory`): alle Taschen, alle Truhenfächer, das Materiallager oder alles zusammen in einem großen Raster mit Item-Icons aus `Gw.dat`, Suche und Gesamtwert. Je Item: Händlerwert, Kamadan-Händlerpreis (Materialien, Runen, Insignien), Wiederverwertungs-Materialien, Nicholas the Traveler und die Sammler aus dem Wiki (Ort, was sie nehmen und geben) als Links. Strg+Klick verschiebt zwischen Taschen und Truhe (Strg+Umschalt+Klick: Anzahl wählen), „Kit in der Hand behalten“: einmal mit dem Kit wiederverwerten, danach jedes angeklickte Item, Rechtsklick oder Esc beendet; Strg+Klick auf ein Wiederverwertungskit verwertet alles Angehakte, `/sort [storage]` sortiert |
-| Account Inventory | Fenster | Merkt sich die Items aller Charaktere und der Truhe; alles auf einmal durchsuchen |
-| Danger Rings | Widget | Gegnerische Flächeneffekte (Meteorschauer, Feuersturm, Mahlstrom, Chaossturm, Lavafontäne, Fallen …) als pulsierende Warnkreise auf dem Boden der Spielwelt; eigene AoE optional in Grün |
-| Skill Range Rings | Widget | Beim Überfahren eines Skills dessen Reichweite als Ring auf dem Boden: AoE-Radius (bei gezielten Zaubern am Ziel), Hörweite für Rufe, Geisterreichweite für Rituale |
-| Loot Beacons | Widget | Lichtsäule mit pulsierenden Ringen auf Drops, ausgewählt nach Seltenheit, Kamadan-Händlerpreis (zwei Schwellen) oder eigenen Namensregeln (Text oder `/Regex/`) |
-| easyQuest | Fenster | Alle Quests als eine Route wie ein Navi: beste Reihenfolge durch den nächsten Wegpunkt jeder Quest (laufen auf der Karte, zu Fuß über Grenzen oder Reisen zum Außenposten, Knopf „Travel“), neu geplant bei jedem Quest-Update und Kartenwechsel. Questgeber (NPCs mit „!“) werden eingeplant: in der Stadt alle zuerst, unterwegs die mit kleinem Umweg (einstellbar). Die nächste Station wird zur aktiven Quest (Weg auf Minimap/Mission Map), ein Widget zeigt Richtung, Restzeit und Gesamtzeit. In Missionen führt es von Ziel zu Ziel inklusive Bonus: Das Spiel kennt keine Positionen der Missionsziele, deshalb zeichnet easyQuest deinen Weg und die Orte der erledigten Ziele auf, behält je Mission den besten Lauf (mit Bonus vor ohne) und führt den nächsten Lauf daran entlang. Mit eigenen Markern auf der Weltkarte führt es stattdessen zu diesen, immer zuerst zum nächsten; eingeplant werden dann nur Ruf-Buffs (Sunspear-/Lightbringer-Kopfgelder, Kurzick-/Luxon-Segen, Eye-of-the-North-Segen), keine Quests oder Questgeber. Ein Marker gilt als erreicht, sobald du in seiner Nähe bist (ein Elite-Marker auch, wenn der Skill gelernt ist) |
-| **Healpad** | Tool | Raster aus dem GWR Hub, siehe unten |
-| **Dungeon Finder** | Teil von SocialNetwork (Kompass-Button in der Kopfzeile) | Liste der Dungeons und der heutigen Zaishen Mission/Bounty/Vanquish; ein Klick reist in den Außenposten, in dem sich Gruppen dafür treffen, und postet dort auf Englisch im lokalen Chat (alle) und im Bündnis-Chat, dass du eine Gruppe suchst (Text, Kanäle und Distrikt einstellbar, optional [HM]) |
-| **cutSkip** | Tool | Überspringt Zwischensequenzen automatisch (`GetIsInCinematic` → `SkipCinematic`), einmal pro Sequenz, optional nach einstellbarer Verzögerung und mit Hinweis. In einer Gruppe ist das deine Stimme zum Überspringen. Knopf „Jetzt überspringen“ in den Einstellungen |
+| **Clock** | Widget | Uhrzeit, 12/24 h, optional Sekunden |
+| **Instance Timer** | Widget | Zeit seit Betreten der Karte (Run-Timer) |
+| **Objective Timer** | Fenster | Zeiten je Missionsziel (Start/Ende/Dauer) für DoA, FoW, UW, Deep, Urgoz, Dungeons und ToPK, Verlauf früherer Runs (gespeichert unter `runs`), Klick sendet die Zeiten in den Gruppenchat, optional eigenes Fenster für den aktuellen Run und automatisches /age; kein LiveSplit |
+| **Countdown & Stopwatch** | Fenster | Timer aus dem GWR Hub: Presets 30s–30m, ±-Schritte, Ton alle 30 s und bei 00:00 |
+| **Vanquish** | Widget | Besiegte und verbleibende Gegner beim Vanquishen im Hard Mode |
+| **History** | Fenster | Datierte Liste aller abgeschlossenen Missionen, Hard-Mode-Clears, Vanquishes, Dungeons und Quests, gespeichert in `Dokumente\Guild Wars` neben dem Templates-Ordner |
+
+#### Kampf, Ziel und Skills
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Target** | Widget | HP des Ziels in %, absolut wenn bekannt, Balken; Gegenstände und Objekte mit Namen |
+| **Distance** | Widget | Entfernung zum Ziel in % des Kompassradius und in Spieleinheiten, Farbe je Reichweite (angrenzend, nah, Bereich, Hörweite, Zauber, Geist) |
+| **Target Info** | Fenster | Ziel im Guild Wars Wiki: Infobox, Skills mit Icons, Drops, Rüstung, Notizen |
+| **Skillbar** | Widget | Recharge-Zeiten auf der Skillleiste, Färbung nach Restdauer des Effekts, optionaler Effekt-Monitor je Skill |
+| **Effect Durations** | Widget | Restzeit auf den Effekt-Icons, Timer für eigene Geister (Bloodsong, Pain, Vampirism …), Vanquish-Zähler auf dem Hard-Mode-Icon, Korrektur der Aspekte (Urgoz/Deep) |
+| **Skill Monitor** | Widget | Die letzten Skills jedes Gruppenmitglieds neben dem Gruppenfenster, Rahmen nach Ausgang (fertig, wirkt, abgebrochen, unterbrochen), Wirkbalken für lange Zauber |
+| **Damage** | Widget | Schaden und Heilung je Gruppenmitglied als Balken am Gruppenfenster, DPS, `/dmg` Rangliste |
+| **Party Statistics** | Fenster | Wie oft jedes Gruppenmitglied welchen Skill im Lauf benutzt hat (Anzahl und Prozent), Strg+Klick oder `/skillstats [reset \| <Mitglied> [<Skill>]]` postet es im Gruppenchat |
 | **Alerting** | Tool | Bildschirm-Hinweise zum eigenen Charakter: roter Rand, wenn du Schaden bekommst; leicht rote Tönung unter 66 % Leben, dunkelrote unter 33 %; kurzes blaues Aufleuchten, wenn die Energie unter 50 % fällt. Farben (mit Deckkraft), Schwellen und Dauer einstellbar, Test-Knöpfe in den Einstellungen |
+| **Alcohol** | Widget | Restzeit der aktuellen Alkoholstufe (Lunars und Salate werden herausgefiltert) |
+
+#### Gruppe und Helden
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Healpad** | Tool | Raster aus dem GWR Hub, siehe unten |
+| **Bonds** | Widget | Gehaltene Verzauberungen und Refrains je Gruppenmitglied neben dem Gruppenfenster; Klick wirkt, erneuter Klick entfernt |
+| **HeroBoard** | Fenster | Alle Helden untereinander: Leben, Energie, Status und Skills, so viel das Fenster Platz hat (eine Zeile je Held, das Layout des Spiels mit Status an der Seite oder Status nach Zuständen/Hexen und Buffs sortiert). Verhalten aller Helden auf einmal setzen |
+| **Hero Builds** | Fenster | Heldenteams: Helden hinzufügen, Templates laden, Verhalten setzen, Normal/Hard Mode |
+| **Compact Party Window** | Tool | Spart Platz im Gruppenfenster: blendet Titel, Normal-/Hard-Mode-Knöpfe sowie Kick-, Verlassen-, Betreten- und Suchen-Knöpfe aus. Gedacht für die Minimalus-UI-GWR-Erweiterung |
+| **SocialNetwork** | Fenster | Die Freundesliste wie ein Messenger: Online-Status, Charakter und Karte je Freund, Knöpfe für Flüstern, Gruppeneinladung und Entfernen. Freunde suchen und hinzufügen, Spieler ignorieren und die Ignorierliste verwalten, eigenen Status setzen, gängige Chatbefehle (/ff, /stuck, /age …) per Sprechblase. Enthält den **Dungeon Finder** (Kompass-Button in der Kopfzeile): Liste der Dungeons und der heutigen Zaishen Mission/Bounty/Vanquish; ein Klick reist in den Außenposten, in dem sich Gruppen dafür treffen, und postet dort auf Englisch im lokalen und im Bündnis-Chat, dass du eine Gruppe suchst (Text, Kanäle und Distrikt einstellbar, optional [HM]). Ebenso der **Handelschat** (Handels-Button daneben): Live-Handelschat aus Kamadan oder Ascalon von kamadan.gwtoolbox.com als Ansicht im selben Fenster, durchsuchbar (`/trade <Text>`), mit optionalen Warnungen für Stichwörter im Spielchat |
+
+#### Builds und Charakter
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Builds** | Fenster | Team-Builds: in den Gruppenchat posten, laden, Pcons je Build, Import `[Name;Code]` aus der Zwischenablage |
+| **Build Library** | Fenster | Durchsucht und verwaltet die Skill-Vorlagen im Templates-Ordner des Spiels: Ordner, Suche nach Name oder Skill, Filter nach Primär-/Sekundärprofession, PvE/PvP/Hero, Favorit/Meta/Testing (Zusatzdaten je Ordner in einer JSON). Mit Zufallsgenerator: würfelt einen Build für dich oder einen Helden aus deinen freigeschalteten Professionen und bekannten Skills (Max-Schaden-Waffe aus den Taschen, Attributsverteilung nach Wiki-Tabelle, Elite-Skill auf Platz 1), legt die Waffe an und lädt die Vorlage |
+| **Hall of Monuments** | Fenster | Zeigt die Denkmal-Widmungen eines Charakters (Devotion, Valor, Resilience, Fellowship, Honor) mit den Punkten, die sie geben, von hom.guildwars2.com; Export als HoM-Code oder Link zum HoM-Rechner |
+| **Notes** | Fenster | Eigene Notizen, automatisch gespeichert |
+
+#### Karten und Navigation
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Minimap** | Widget | Ersetzt den Kompass des Spiels (der dabei ausgeblendet wird): begehbares Gebiet, Agenten nach Art, Reichweitenkreise, Pings und Zeichnungen der Gruppe (Klick pingt, Ziehen zeichnet, beides an die Gruppe), Quest-Markierung und Heldenflaggen, Kreise gegnerischer (optional eigener) Flächeneffekte, eigene Markierungen und Linien je Karte (Umschalt+Klick / Umschalt+Ziehen), Weg zur aktiven Quest-Markierung, Kameradrehung, Mausrad-Zoom, Klick zum Anvisieren |
+| **Mission Map** | Widget | Missionskarte (U): Agenten, Kompassradius, Klick zum Anvisieren, begehbares Gelände (Rest abgedunkelt, Rand umrandet), eigene Routen je Karte per Rechtsklick, Linie zur aktiven Quest-Markierung entlang des kürzesten begehbaren Wegs (Wegfindung wie GWToolbox) |
+| **World Map** | Widget | Weltkarte (M) mit GWToolbox' World Map und Cartographer vereint: alle Außenposten und Gebiete aufgedeckt; noch nicht erkundete Felder des Kontinents (plus nur per Tor-Glitch bzw. gar nicht erkundbare), Erkundung in % je Gebiet und Kontinent, auf der aktuellen Karte die lohnenden Standfelder mit Weg zum besten; begehbares Gelände aller Missionen (optional aller Gebiete) direkt aus `Gw.dat`; Elite-Skill-Bosse als Skill-Icons nach Profession/Kampagne mit allen erbeutbaren Skills und Drops (Wiki); grüne (einzigartige) Gegenstände je Gebiet und am Boss; Questgeber mit „!“ (pro Charakter gemerkt); alle Questziele des Logs (genau, zuletzt gesehen oder Zielgebiet) mit Weg zur aktiven Quest, Klick = aktive Quest; Reiseportale, Routen aus der Mission Map, Ortsnamen, gesperrte Gebiete, eigene Position, Strg+Klick reist; die monatlichen Nightfall-Schatztruhen (pro Charakter: zuletzt geöffnet im Tooltip); Panel auf der Karte mit Ebenen und Suche (Skill, Boss, Gegenstand, Gebiet); eigene Marker per Shift+Klick (auf einen Ort, ein Elite-Skill-Icon oder einen grünen Ring; Shift+Klick auf den Marker entfernt ihn; auch über Rechtsklick-Menü und Klick auf einen Suchtreffer), im Panel als Tabelle mit Gebiet, Elite-Skill und Gegenständen |
+| **easyQuest** | Fenster | Alle Quests als eine Route wie ein Navi: beste Reihenfolge durch den nächsten Wegpunkt jeder Quest (laufen auf der Karte, zu Fuß über Grenzen oder Reisen zum Außenposten, Knopf „Travel“), neu geplant bei jedem Quest-Update und Kartenwechsel. Questgeber (NPCs mit „!“) werden eingeplant: in der Stadt alle zuerst, unterwegs die mit kleinem Umweg (einstellbar). Die nächste Station wird zur aktiven Quest (Weg auf Minimap/Mission Map), ein Widget zeigt Richtung, Restzeit und Gesamtzeit. In Missionen führt es von Ziel zu Ziel inklusive Bonus: Das Spiel kennt keine Positionen der Missionsziele, deshalb zeichnet easyQuest deinen Weg und die Orte der erledigten Ziele auf, behält je Mission den besten Lauf (mit Bonus vor ohne) und führt den nächsten Lauf daran entlang. Mit eigenen Markern auf der Weltkarte führt es stattdessen zu diesen, immer zuerst zum nächsten; eingeplant werden dann nur Ruf-Buffs (Sunspear-/Lightbringer-Kopfgelder, Kurzick-/Luxon-Segen, Eye-of-the-North-Segen), keine Quests oder Questgeber. Ein Marker gilt als erreicht, sobald du in seiner Nähe bist (ein Elite-Marker auch, wenn der Skill gelernt ist) |
+| **Travel** | Fenster | Außenposten suchen, Distrikt, Favoriten, Neuversuch bei vollem Distrikt, Zaishen-Knöpfe, Urgoz/Deep per Passierschein, nächster Außenposten, `/tp <Name oder Alias> [ae/ee/de/…]`, `/tp outpost\|zm\|zb\|zv\|zc\|urgoz\|deep\|stop`, `/zm travel` |
+| **Daily Quests** | Fenster | Zaishen Mission/Bounty/Combat/Vanquish, Wanted, Vanguard, Nicholas, Wochenboni für die nächsten Tage; `/zm /zb /zc /zv /nicholas /weekly [tomorrow]` |
+
+#### Inventar und Handel
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Inventory Manager** | Fenster | Inventarübersicht (`/inventory`): alle Taschen, alle Truhenfächer, das Materiallager oder alles zusammen in einem großen Raster mit Item-Icons aus `Gw.dat`, Suche und Gesamtwert. Je Item: Händlerwert, Kamadan-Händlerpreis (Materialien, Runen, Insignien), Wiederverwertungs-Materialien, Nicholas the Traveler und die Sammler aus dem Wiki (Ort, was sie nehmen und geben) als Links. Strg+Klick verschiebt zwischen Taschen und Truhe (Strg+Umschalt+Klick: Anzahl wählen), „Kit in der Hand behalten“: einmal mit dem Kit wiederverwerten, danach jedes angeklickte Item, Rechtsklick oder Esc beendet; Strg+Klick auf ein Wiederverwertungskit verwertet alles Angehakte, `/sort [storage]` sortiert |
+| **Account Inventory** | Fenster | Merkt sich die Items aller Charaktere und der Truhe; alles auf einmal durchsuchen |
+| **Market** | Fenster | Artikel und Kauf-/Verkaufsangebote von gwmarket.net, live, mit Favoriten |
+| **Pcons** | Fenster | Hält gewählte Verbrauchsgüter aktiv (Cons, Süßigkeiten, Alkohol, Lunars, Stadt-Speedboost, XP-Rollen), füllt im Außenposten aus der Truhe nach, Auswahl pro Charakter |
+
+#### Welt-Overlays
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Danger Rings** | Widget | Gegnerische Flächeneffekte (Meteorschauer, Feuersturm, Mahlstrom, Chaossturm, Lavafontäne, Fallen …) als pulsierende Warnkreise auf dem Boden der Spielwelt; eigene AoE optional in Grün |
+| **Skill Range Rings** | Widget | Beim Überfahren eines Skills dessen Reichweite als Ring auf dem Boden: AoE-Radius (bei gezielten Zaubern am Ziel), Hörweite für Rufe, Geisterreichweite für Rituale |
+| **Loot Beacons** | Widget | Lichtsäule mit pulsierenden Ringen auf Drops, ausgewählt nach Seltenheit, Kamadan-Händlerpreis (zwei Schwellen) oder eigenen Namensregeln (Text oder `/Regex/`) |
+
+#### Komfort und Steuerung
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Hotkeys** | Fenster | Eigene Tasten/Maustasten: Chat, Item, Buff ab/an, NPC anvisieren, Laufen, Dialog, Modul zeigen, Pcons, Build, Helden flaggen, Ausrüstung anlegen, Spieltasten senden, Tier-Befehle, Gruppen an/aus; Bedingung „in Reichweite eines NPCs“; Hotkeys lassen sich in Gruppen ordnen |
+| **Chat Commands** | Tool | `/chest /deposit /withdraw /dialog /target /dropbuff /hm /nm /tick /enter /leave /load /scwiki /resize /fps /show /hide /gwr`, `/gwrhelp` |
+| **cutSkip** | Tool | Überspringt Zwischensequenzen automatisch (`GetIsInCinematic` → `SkipCinematic`), einmal pro Sequenz, optional nach einstellbarer Verzögerung und mit Hinweis. In einer Gruppe ist das deine Stimme zum Überspringen. Knopf „Jetzt überspringen“ in den Einstellungen |
 | **UI Storage** | Fenster | Speichert Position und Größe der Spielfenster (die Fenster-Einträge der Interface-Einstellungen, `GetWindowPosition`/`SetWindowPosition`, wie GWToolbox) und der GWR-Fenster und -Widgets als benannte Layouts und lädt sie wieder: per Klick, Doppelklick oder `/uistorage <Name>`; `/uistorage save <Name>` speichert. Je Layout wählbar, welche Fenster es wiederherstellt; optional auch, welche Spielfenster offen sind |
 
-Alle Module ab Skillbar sind Portierungen der gleichnamigen GWToolbox++-Features. Gegenüber dem Original fehlt noch:
+#### Info und Diagnose
+
+| Modul | Art | Inhalt |
+|---|---|---|
+| **Info** | Tool | Karte, Distrikt, Positionen, IDs (Klick kopiert) |
+| **Latency** | Widget | Aktueller und durchschnittlicher Ping, `/ping` postet ihn im Gruppenchat |
+| **Server Info** | Widget | IP-Adresse des Spielservers und sein Standort (ipapi.co, Ersatz ipwho.is; je Server gemerkt) |
+| **Texture Recorder** | Tool | Findet den Texmod-Hash (`GW.EXE_0x….dds`) von allem auf dem Bildschirm, auch in der Charakterauswahl, und speichert die Textur als `.dds` – zum Bauen eigener Texturmods |
+
+Eigene Module von GWR SAK sind Healpad, HeroBoard, Build Library, SocialNetwork (mit Dungeon Finder), History, Hall of Monuments, easyQuest, Account Inventory, Alerting, cutSkip, Compact Party Window und Texture Recorder; die übrigen sind Portierungen der gleichnamigen GWToolbox++-Features. Gegenüber dem Original fehlt noch:
 
 - **Skill-Icons**: werden wie bei GWToolbox aus `Gw.dat` gelesen (Bonds, Target Info, Party Statistics, World Map). Solange ein Icon lädt oder nicht gelesen werden kann, steht dort eine Kachel mit Kürzel (z. B. „PB“) in Professionsfarbe.
 - **Effect Durations**: Geister-Timer erscheinen als eigene Icon-Reihe unter den Effekten statt als Effekt-Icons im Spiel (dafür fehlt `AddCustomEffect` in dieser GWCA-Version).

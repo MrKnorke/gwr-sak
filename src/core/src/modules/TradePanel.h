@@ -1,6 +1,6 @@
 // Port of GWToolbox++ TradeWindow (MIT): live Kamadan (or Ascalon) trade chat from
 // kamadan.gwtoolbox.com, searchable, with alerts for your keywords. /trade <text> searches.
-// A part of the SocialNetwork module (no module of its own): its window opens from the header.
+// A part of the SocialNetwork module (no module of its own): shown as a view of its window, like the Dungeon Finder.
 #pragma once
 
 #include "game/TradeProtocol.h"
@@ -19,6 +19,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <deque>
@@ -89,12 +90,12 @@ public:
         self_ = nullptr;
     }
 
-    void Toggle() { open_ = !open_; }
-    [[nodiscard]] bool IsOpen() const { return open_; }
+    // Whether the trade view is on screen (render thread); keeps the connection up while it is.
+    void SetShown(bool shown) { shown_ = shown; }
 
     void Update()
     {
-        const bool want = open_ || settings_.alerts || !pending_query_.empty();
+        const bool want = shown_ || settings_.alerts || !pending_query_.empty();
         const auto now = std::chrono::steady_clock::now();
         const auto state = ws_.GetState();
         if (want && (state == WebSocket::State::Closed || state == WebSocket::State::Failed) && now >= next_connect_) {
@@ -112,22 +113,19 @@ public:
         while (ws_.Poll(&raw)) Handle(raw);
     }
 
-    // Own window; call every frame while the owner is drawn.
-    void DrawWindow()
+    // Render thread, into the current window or child (the SocialNetwork trade view).
+    void DrawBody(float scale)
     {
-        if (!open_) return;
-        ImGui::SetNextWindowSize(ImVec2(640, 420), ImGuiCond_FirstUseEver);
-        const std::string title = std::string(TR("Trade")) + "###gwr_trade";
-        if (!ImGui::Begin(title.c_str(), &open_)) {
-            ImGui::End();
-            return;
-        }
         const auto state = ws_.GetState();
         const ImU32 dot = state == WebSocket::State::Open ? ui::color::Success : state == WebSocket::State::Connecting ? ui::color::Warning : ui::color::Error;
         ui::StatusDot(dot, settings_.ascalon ? TR("Ascalon trade chat") : TR("Kamadan trade chat"));
-        ImGui::SameLine();
-        if (state == WebSocket::State::Failed) ImGui::TextDisabled(TR("(%s, retrying)"), ws_.Error().c_str());
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 150);
+        if (state == WebSocket::State::Failed) {
+            ImGui::SameLine();
+            ImGui::TextDisabled(TR("(%s, retrying)"), ws_.Error().c_str());
+        }
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float buttons = ImGui::CalcTextSize(TR("Search")).x + ImGui::CalcTextSize(TR("Live")).x + style.FramePadding.x * 4 + style.ItemSpacing.x * 2;
+        ImGui::SetNextItemWidth(std::max(80 * scale, ImGui::GetContentRegionAvail().x - buttons));
         if (ImGui::InputTextWithHint("##q", TR("Search trade chat, Enter to search"), &search_, ImGuiInputTextFlags_EnterReturnsTrue)) Search(search_, false);
         ImGui::SameLine();
         if (ImGui::Button(TR("Search"))) Search(search_, false);
@@ -140,8 +138,8 @@ public:
         if (!active_query_.empty()) ImGui::TextDisabled(TR("Results for \"%s\" (live messages that match are added)"), active_query_.c_str());
 
         if (ImGui::BeginTable("##msgs", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupColumn(TR("Time"), ImGuiTableColumnFlags_WidthFixed, 70);
-            ImGui::TableSetupColumn(TR("Player"), ImGuiTableColumnFlags_WidthFixed, 140);
+            ImGui::TableSetupColumn(TR("Time"), ImGuiTableColumnFlags_WidthFixed, 44 * scale);
+            ImGui::TableSetupColumn(TR("Player"), ImGuiTableColumnFlags_WidthFixed, 120 * scale);
             ImGui::TableSetupColumn(TR("Message"));
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableHeadersRow();
@@ -162,7 +160,6 @@ public:
             }
             ImGui::EndTable();
         }
-        ImGui::End();
     }
 
     void DrawSettings()
@@ -249,7 +246,7 @@ private:
     std::string active_query_;
     bool sent_query_ = false;
     bool print_results_ = false;
-    bool open_ = false;
+    std::atomic<bool> shown_{false};
     std::chrono::steady_clock::time_point next_connect_{};
 };
 

@@ -37,6 +37,11 @@ struct MinimalusStyle {
 std::vector<MinimalusStyle> MinimalusStyles();  // labels in the current language
 MinimalusStyle CurrentMinimalusStyle(const Profile& profile);
 
+// In-game Mission Maps (IGMM): a bundled texture mod that belongs to the World Map module. It is not
+// listed as a plugin; Profile::launcher.igmm (World Map settings) decides whether Play loads it.
+inline constexpr const char* kIgmmFile = "IGMM (All).tpf";
+bool IsIgmmFile(const std::string& file);
+
 // Tiles for the launcher catalog (category Plugin, game_mod = true), one per imported file.
 std::vector<ModuleInfo> GamePluginModules(const Profile& profile);
 

@@ -57,6 +57,11 @@ bool EqualsNoCase(std::string_view a, std::string_view b)
 
 }
 
+bool IsIgmmFile(const std::string& file)
+{
+    return EqualsNoCase(file, kIgmmFile);
+}
+
 MinimalusPart MinimalusPartOf(const std::string& file)
 {
     if (KindOf(std::filesystem::path(text::Widen(file))) != GamePluginKind::Texture) return MinimalusPart::None;
@@ -122,7 +127,7 @@ std::vector<ModuleInfo> GamePluginModules(const Profile& profile)
         m.default_enabled = true;
         m.author = IsBundledGamePlugin(p.file) ? TR("Bundled with GWR SAK") : TR("GW Launcher plugin");
         m.dll = path;
-        m.version = KindLabel(kind);  // shown as "Plugin · Texture mod"
+        m.version = std::string("Plugin · ") + KindLabel(kind);  // shown as is on the tile
         const auto bytes = std::filesystem::file_size(path, ec);
         const auto size = ec ? std::string{} : std::format(" ({:.1f} MB)", static_cast<double>(bytes) / (1024.0 * 1024.0));
         m.description = kind == GamePluginKind::Texture
@@ -142,9 +147,9 @@ std::vector<ModuleInfo> GamePluginModules(const Profile& profile)
         m.default_enabled = true;
         m.author = IsBundledGamePlugin(minimalus->file) ? TR("Bundled with GWR SAK") : TR("GW Launcher plugin");
         m.dll = GamePluginsDir() / text::Widen(minimalus->file);
-        m.version = KindLabel(GamePluginKind::Texture);
+        m.version = "UI";  // shown as is on the tile (no "Plugin · Texture mod")
         m.description = TR("Minimalus UI texture mod, loaded through gMod.dll when Guild Wars is started with Play. Pick the style below: Classic, GWR or GWR Gold.");
-        m.tags = {"texture", "gwlauncher", "minimalus"};
+        m.tags = {"UI"};
         result.push_back(std::move(m));
     }
     return result;
@@ -268,6 +273,30 @@ bool CopyIfChanged(const std::filesystem::path& src, const std::filesystem::path
 
 }
 
+namespace {
+
+// Texture mods that moved into the game DLL (the World Map module). The old file is dropped from the
+// profile and the game-plugins folder so it is not loaded twice or listed as missing.
+constexpr const char* kRetiredPlugins[] = {"Realm_of_Torment_New_Map.tpf"};
+
+bool RetireBundledGamePlugins(Profile& profile)
+{
+    bool changed = false;
+    auto& list = profile.launcher.game_plugins;
+    for (const char* name : kRetiredPlugins) {
+        const auto it = std::ranges::find_if(list, [&](const GamePlugin& p) { return _stricmp(p.file.c_str(), name) == 0; });
+        std::error_code ec;
+        std::filesystem::remove(GamePluginsDir() / text::Widen(name), ec);
+        if (it == list.end()) continue;
+        profile.modules.erase(GamePluginId(it->file));
+        list.erase(it);
+        changed = true;
+    }
+    return changed;
+}
+
+}
+
 bool SyncBundledGamePlugins(Profile& profile)
 {
     const auto bundled_dir = BundledGamePluginsDir();
@@ -275,7 +304,7 @@ bool SyncBundledGamePlugins(Profile& profile)
     if (!std::filesystem::is_directory(bundled_dir, ec)) return false;
     const auto dir = GamePluginsDir();
     auto& list = profile.launcher.game_plugins;
-    bool changed = false;
+    bool changed = RetireBundledGamePlugins(profile);
 
     std::vector<std::filesystem::path> files;
     for (const auto& entry : std::filesystem::directory_iterator(bundled_dir, ec)) {
@@ -289,10 +318,20 @@ bool SyncBundledGamePlugins(Profile& profile)
         }
         if (KindOf(src) == GamePluginKind::Unknown || !CopyIfChanged(src, dir / src.filename())) continue;
         const auto name = text::Narrow(src.filename().wstring());
+        if (IsIgmmFile(name)) continue;  // belongs to the World Map module, see below
         const auto it = std::ranges::find_if(list, [&](const GamePlugin& p) { return _stricmp(p.file.c_str(), name.c_str()) == 0; });
         if (it != list.end()) continue;
         list.push_back({name});
         profile.modules[GamePluginId(name)].enabled = false;
+        changed = true;
+    }
+
+    // IGMM used to be a plugin tile: carry its switch over to the World Map setting and drop the tile.
+    if (const auto it = std::ranges::find_if(list, [](const GamePlugin& p) { return IsIgmmFile(p.file); }); it != list.end()) {
+        const auto id = GamePluginId(it->file);
+        if (profile.IsEnabled(id)) profile.launcher.igmm = true;
+        profile.modules.erase(id);
+        list.erase(it);
         changed = true;
     }
 
@@ -354,6 +393,11 @@ InjectResult LaunchGameWithPlugins(const std::filesystem::path& gw_exe, const Pr
             continue;
         }
         (KindOf(file) == GamePluginKind::Dll ? dlls : textures).push_back(file);
+    }
+    if (profile.launcher.igmm) {
+        const auto igmm = dir / text::Widen(kIgmmFile);
+        if (std::filesystem::is_regular_file(igmm, ec)) textures.push_back(igmm);
+        else missing.emplace_back(kIgmmFile);
     }
     const bool have_gmod = std::filesystem::is_regular_file(GModDll(), ec);
 

@@ -31,7 +31,7 @@ const std::unordered_map<std::string_view, const char*>& GermanTable()
     return table;
 }
 
-std::atomic<Language> g_language{SystemLanguage()};
+std::atomic<Language> g_language{Language::English};
 
 std::mutex g_cache_mutex;
 // Per language: composed "##" labels and copies for TrView. Never erased, so pointers stay valid.
@@ -91,17 +91,12 @@ Language FromCode(std::string_view code)
 {
     if (code == "de") return Language::German;
     if (code == "en") return Language::English;
-    return SystemLanguage();
+    return Language::English;
 }
 
 const char* Code(Language language)
 {
     return language == Language::German ? "de" : "en";
-}
-
-Language SystemLanguage()
-{
-    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_GERMAN ? Language::German : Language::English;
 }
 
 const char* Tr(const char* english)

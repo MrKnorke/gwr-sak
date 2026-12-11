@@ -1,4 +1,4 @@
-add_library(gwr_core SHARED
+﻿add_library(gwr_core SHARED
     src/dllmain.cpp
     src/Core.cpp
     src/GameApi.cpp
@@ -75,9 +75,11 @@ add_library(gwr_core SHARED
     src/game/WikiImages.cpp
     src/game/WorldRenderer.cpp
     src/game/TerrainDrape.cpp
+    src/game/TextureHook.cpp
+    src/game/MapTextureMod.cpp
     src/game/AoeEffects.cpp
     src/game/CompassDrawings.cpp)
-target_include_directories(gwr_core PRIVATE src)
+target_include_directories(gwr_core PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(gwr_core PRIVATE gwr_core_logic gwr_gwdat gwr_common gwr_ui gwr_sdk imgui_dx9 gwca delayimp winmm winhttp windowscodecs ole32)
 # gwca.dll is loaded by Core.cpp from the install folder before the first GWCA call.
 target_link_options(gwr_core PRIVATE /DELAYLOAD:gwca.dll)
@@ -109,6 +111,22 @@ while(enemy_armor_pos LESS enemy_armor_len)
     math(EXPR enemy_armor_pos "${enemy_armor_pos}+8000")
 endwhile()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/EnemyArmorData.inc" "${enemy_armor_inc}")
+
+# assets/texmods/realm-of-torment/GW.EXE_0x<hash>.png (the Realm of Torment world map tiles) embedded as byte arrays.
+file(GLOB realm_tiles "${CMAKE_SOURCE_DIR}/assets/texmods/realm-of-torment/GW.EXE_0x*.png")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${realm_tiles})
+set(realm_tiles_inc "")
+set(realm_tiles_table "")
+foreach(tile IN LISTS realm_tiles)
+    get_filename_component(tile_name "${tile}" NAME_WLE)
+    string(REPLACE "GW.EXE_0x" "" tile_hash "${tile_name}")
+    file(READ "${tile}" tile_hex HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," tile_bytes "${tile_hex}")
+    string(APPEND realm_tiles_inc "static const unsigned char kTile${tile_hash}[] = {${tile_bytes}};\n")
+    string(APPEND realm_tiles_table "    {0x${tile_hash}u, kTile${tile_hash}, sizeof(kTile${tile_hash})},\n")
+endforeach()
+string(APPEND realm_tiles_inc "static const TileData kTiles[] = {\n${realm_tiles_table}};\n")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/RealmOfTormentTiles.inc" "${realm_tiles_inc}")
 
 # Game-independent logic of the built-in modules, shared with the unit tests.
 add_library(gwr_core_logic STATIC src/modules/StopwatchLogic.cpp src/modules/PreventionLogic.cpp src/modules/DailyRotation.cpp src/modules/PartyStatsLogic.cpp src/modules/DamageLineLogic.cpp src/modules/ChatLineLogic.cpp src/modules/InventoryLogic.cpp src/modules/EasyQuestLogic.cpp src/modules/RandomizeLogic.cpp src/modules/BuildLibraryLogic.cpp src/modules/healpad/HealpadLayout.cpp src/modules/healpad/HealpadPresets.cpp src/modules/dungeonfinder/DungeonFinderLogic.cpp src/game/WikiParse.cpp src/game/EnemyArmor.cpp src/game/WebSocket.cpp src/game/Http.cpp src/game/TexmodHash.cpp src/game/TerrainGrid.cpp src/game/MapFile.cpp src/modules/worldmap/CartographyLogic.cpp src/modules/worldmap/TraderLogic.cpp src/modules/worldmap/CollectorLogic.cpp src/game/WorldOverlayLogic.cpp src/game/Pathing.cpp src/game/CompassDrawingsLogic.cpp)

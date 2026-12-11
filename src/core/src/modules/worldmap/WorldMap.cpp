@@ -25,6 +25,8 @@
 //    once seen; hover one for what it collects and gives.
 #include "BuiltinModules.h"
 #include "CartographyLogic.h"
+#include "Core.h"
+#include "ModuleManager.h"
 #include "CollectorCard.h"
 #include "CollectorLogic.h"
 #include "GreenItemsData.h"
@@ -37,6 +39,7 @@
 #include "game/GwDat.h"
 #include "game/Http.h"
 #include "game/MapFiles.h"
+#include "game/MapTextureMod.h"
 #include "game/MapGeometry.h"
 #include "game/PartyWindow.h"
 #include "game/QuestRoute.h"
@@ -257,6 +260,7 @@ struct CustomMarker {
 
 struct WorldMapSettings {
     bool reveal_all = true;
+    bool realm_of_torment_map = true;  // redrawn Realm of Torment world map (texture mod, built in)
     bool show_outpost_names = true;
     bool show_explorable_names = false;
     bool highlight_locked = true;
@@ -572,6 +576,7 @@ public:
         initialized_ = true;
         g_world_map = this;
         ApplyReveal();
+        ApplyRealmMap();
     }
 
     void __cdecl Terminate() override
@@ -583,6 +588,8 @@ public:
         if (stand_search_.valid()) stand_search_.wait();
         outposts_patch_.Reset();
         carto_patch_.Reset();
+        map_texmod::Shutdown();
+        realm_map_applied_ = false;
         if (revealed_) Redraw();
         initialized_ = false;
         revealed_ = false;
@@ -591,13 +598,17 @@ public:
     void OnSettingsLoaded() override
     {
         portals_dirty_ = true;
-        if (initialized_) ApplyReveal();
+        if (initialized_) {
+            ApplyReveal();
+            ApplyRealmMap();
+        }
     }
 
     // Game thread: once per area, note where it sits on the world map and its travel portals;
     // once a second, what the world map needs from the game (explored squares, NPCs, quests).
     void __cdecl Update(float) override
     {
+        if (realm_map_applied_ != settings_.realm_of_torment_map) ApplyRealmMap();  // the device was not there yet: try again
         const auto map = static_cast<uint32_t>(GW::Map::GetMapID());
         if (map != recorded_map_) {
             recorded_map_ = map;
@@ -725,6 +736,19 @@ public:
         if (s.reveal_all && !(outposts_patch_.IsValid() && carto_patch_.IsValid())) {
             ImGui::TextColored(ui::ToVec4(ui::color::Warning), TR("Not available: the patch locations were not found in this game version."));
         }
+        {
+            auto& modules = Modules();
+            if (ui::CheckboxHelp(TR("In-game Mission Maps (texture mod)"), &modules.GetProfile().launcher.igmm,
+                                 TR("Replaces the mission map images with the IGMM texture mod. Loaded when Guild Wars is started with Play in the launcher, "
+                                    "so it applies from the next game start."))) {
+                modules.MarkProfileDirty();
+            }
+            // gMod reads its mod list once, when Play starts the game: a change now only applies after a restart.
+            static const bool igmm_at_start = modules.GetProfile().launcher.igmm;
+            if (modules.GetProfile().launcher.igmm != igmm_at_start)
+                ImGui::TextColored(ui::ToVec4(ui::color::Warning), "%s",
+                                   TR("Restart Guild Wars with Play in the launcher for the mission maps to change."));
+        }
         c |= ui::CheckboxHelp(TR("Panel on the world map"), &s.show_panel, TR("Layer switches, exploration progress and a search, in the top right corner of the world map."));
         c |= ImGui::Checkbox(TR("Names of outposts"), &s.show_outpost_names);
         c |= ImGui::Checkbox(TR("Names of explorable areas"), &s.show_explorable_names);
@@ -732,6 +756,12 @@ public:
         c |= ImGui::Checkbox(TR("Mark your position"), &s.show_player);
         c |= ImGui::Checkbox(TR("Ctrl+click an outpost name to travel there"), &s.ctrl_click_travel);
         c |= ui::ColorEdit(TR("Locked area color"), &s.locked_color);
+        if (ui::CheckboxHelp(TR("Realm of Torment world map"), &s.realm_of_torment_map,
+                             TR("Replaces the world map of the Realm of Torment with a redrawn one (formerly the separate texture mod "
+                             "Realm_of_Torment_New_Map). Images by that_shaman, texmod conversion by Jnv."))) {
+            ApplyRealmMap();
+            c = true;
+        }
         HardModeCheckbox();
 
         ImGui::SeparatorText(TR("Exploration (cartography)"));
@@ -938,6 +968,16 @@ private:
         outposts_patch_.TogglePatch(want);
         carto_patch_.TogglePatch(want);
         revealed_ = want;
+        Redraw();
+    }
+
+    // Realm of Torment texture mod: swaps the map's two tiles while the game draws them.
+    void ApplyRealmMap()
+    {
+        const bool want = settings_.realm_of_torment_map;
+        if (!map_texmod::SetEnabled(want)) return;  // no Direct3D device yet; Update retries
+        if (realm_map_applied_ == want) return;
+        realm_map_applied_ = want;
         Redraw();
     }
 
@@ -3422,6 +3462,7 @@ private:
     GW::MemoryPatcher carto_patch_;
     bool initialized_ = false;
     bool revealed_ = false;
+    bool realm_map_applied_ = false;  // the texture mod state last applied (false while it is off)
     GW::WorldMapContext* ctx_ = nullptr;
     int continent_ = -1;
     ImVec2 min_{}, max_{};

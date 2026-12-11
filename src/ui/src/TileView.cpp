@@ -162,7 +162,7 @@ TileViewResult DrawTileGrid(const std::vector<ModuleInfo>& catalog, Profile& pro
         draw->AddText(fonts->bold, kFontSize * 1.08f * scale, ImVec2(text_x, p0.y + pad - 1.0f * scale), color::Text,
                       TR(m.name), nullptr, 0.0f, &title_clip);
 
-        const auto category = m.game_mod ? std::string("Plugin · ") + m.version
+        const auto category = m.game_mod ? m.version
                                          : std::string(TR(CategoryName(m.category).data())) + (m.builtin ? "" : " · Plugin");
         draw->AddText(fonts->regular, kFontSizeSmall * scale, ImVec2(text_x, p0.y + pad + 20.0f * scale),
                       CategoryColor(m.builtin ? m.category : Category::Plugin), category.c_str());
@@ -240,7 +240,7 @@ bool DrawModuleDetails(const ModuleInfo& info, Profile& profile)
     ImGui::SameLine();
     ImGui::BeginGroup();
     Heading(TR(info.name), kFontSizeTitle);
-    const auto meta = info.game_mod ? "Plugin · " + info.version
+    const auto meta = info.game_mod ? info.version
                                     : std::format("{}{}{}", TR(CategoryName(info.category).data()), info.builtin ? TR(" · Built-in") : " · Plugin",
                                                   info.version.empty() ? "" : " · v" + info.version);
     TextSecondary("%s", meta.c_str());

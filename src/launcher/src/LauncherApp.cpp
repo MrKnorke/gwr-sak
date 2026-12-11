@@ -475,6 +475,10 @@ void LauncherApp::DrawSidebar(float width)
     if (const auto it = std::ranges::find(catalog_, tiles_.selected, &ModuleInfo::id); it != catalog_.end()) {
         if (BeginCard("##details", TR("Details"), "info")) {
             if (ui::DrawModuleDetails(*it, profile_)) MarkDirty();
+            if (it->id == "world_map") {
+                if (ui::CheckboxHelp(TR("In-game Mission Maps (texture mod)"), &profile_.launcher.igmm,
+                                     TR("Replaces the mission map images with the IGMM texture mod when Guild Wars is started with Play."))) MarkDirty();
+            }
             if (it->id == kMinimalusId) {
                 ImGui::BeginDisabled(!profile_.IsEnabled(kMinimalusId));
                 ImGui::AlignTextToFramePadding();

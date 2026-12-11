@@ -533,8 +533,8 @@ public:
     {
         window_visible_ = *visible;
         SavePrivateChats(false);
+        trade_.SetShown(false);  // set again below while the trade view is drawn
         if (!*visible) return;
-        trade_.DrawWindow();
         f_ = ImGui::GetFontSize() / ui::kFontSize;
         ImGui::SetNextWindowSize(ImVec2(400 * f_, 600 * f_), ImGuiCond_FirstUseEver);
         if (settings_.compact) {
@@ -572,6 +572,11 @@ public:
         }
         if (show_dungeons_) {
             DrawDungeonView();
+            ImGui::End();
+            return;
+        }
+        if (show_trade_) {
+            DrawTradeView();
             ImGui::End();
             return;
         }
@@ -1080,9 +1085,15 @@ private:
         if (ui::IconButton("##quickcmds", "chat", icon, TR("Chat commands"), ImGui::IsPopupOpen("##quickcmdspopup"))) ImGui::OpenPopup("##quickcmdspopup");
         DrawQuickCommands();
         ImGui::SameLine();
-        if (ui::IconButton("##dungeonfinder", "compass", icon, TR("Dungeon Finder"))) show_dungeons_ = true;
+        if (ui::IconButton("##dungeonfinder", "compass", icon, TR("Dungeon Finder"))) {
+            show_trade_ = false;
+            show_dungeons_ = true;
+        }
         ImGui::SameLine();
-        if (ui::IconButton("##tradechat", "trade", icon, TR("Trade chat (Kamadan)"), trade_.IsOpen())) trade_.Toggle();
+        if (ui::IconButton("##tradechat", "trade", icon, TR("Trade chat (Kamadan)"))) {
+            show_dungeons_ = false;
+            show_trade_ = true;
+        }
         ImGui::SameLine();
         const ImVec2 pos = ImGui::GetCursorScreenPos();
         const ImVec2 size(pill_w, icon);
@@ -1664,39 +1675,45 @@ private:
         }
     }
 
-    // ---- Dungeon Finder view -----------------------------------------------------------------
+    // ---- Dungeon Finder and trade views ------------------------------------------------------
 
-    // Looks like a chat: back, round avatar, title and what it is, then the list below.
-    void DrawDungeonView()
+    // Looks like a chat: back, round avatar, title and what it is, minimise on the right.
+    // Returns false when the view was left (back, Escape or minimise): draw nothing more then.
+    bool DrawViewHeader(std::atomic<bool>& shown, const char* avatar_icon, const char* title, const char* subtitle)
     {
         auto* draw = ImGui::GetWindowDrawList();
         const float icon = ImGui::GetFrameHeight() * 1.15f;
         if (ui::IconButton("##back", "arrow-left", icon, TR("Back to chats")) || (ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape))) {
-            show_dungeons_ = false;
-            return;
+            shown = false;
+            return false;
         }
         ImGui::SameLine();
         const float r = 17 * f_;
         const ImVec2 a = ImGui::GetCursorScreenPos();
         ImGui::Dummy(ImVec2(r * 2, icon));
         const ImU32 color = ui::color::Accent;
-        DrawAvatar(draw, ImVec2(a.x + r, a.y + icon * 0.5f), r, Avatar{"compass", color, ui::WithAlpha(color, 0.16f)});
+        DrawAvatar(draw, ImVec2(a.x + r, a.y + icon * 0.5f), r, Avatar{avatar_icon, color, ui::WithAlpha(color, 0.16f)});
         ImGui::SameLine();
         const ImVec2 t = ImGui::GetCursorScreenPos();
         const auto& fonts = ui::GetFonts();
         const float name_size = ui::kFontSize * f_;
         const float sub_size = ui::kFontSizeSmall * f_;
         const float ty = t.y + (icon - name_size - 2 * f_ - sub_size) * 0.5f;
-        draw->AddText(fonts.bold ? fonts.bold : ImGui::GetFont(), name_size, ImVec2(t.x, ty), ui::color::Text, TR("Dungeon Finder"));
-        draw->AddText(ImGui::GetFont(), sub_size, ImVec2(t.x, ty + name_size + 2 * f_), ui::color::TextSecondary, TR("Dungeons and Zaishen quests: a click looks for a group"));
+        draw->AddText(fonts.bold ? fonts.bold : ImGui::GetFont(), name_size, ImVec2(t.x, ty), ui::color::Text, title);
+        draw->AddText(ImGui::GetFont(), sub_size, ImVec2(t.x, ty + name_size + 2 * f_), ui::color::TextSecondary, subtitle);
         const float avail = ImGui::GetContentRegionAvail().x;
         ImGui::SetCursorScreenPos(ImVec2(t.x + std::max(0.0f, avail - icon), t.y));
-        if (DrawMinimizeButton(icon)) return;
+        if (DrawMinimizeButton(icon)) return false;
         ImGui::SetCursorScreenPos(ImVec2(a.x, t.y));
         ImGui::Dummy(ImVec2(0, icon));
         const ImVec2 line = ImGui::GetCursorScreenPos();
         draw->AddLine(ImVec2(line.x, line.y - 2 * f_), ImVec2(line.x + ImGui::GetContentRegionAvail().x, line.y - 2 * f_), ui::color::Hairline);
+        return true;
+    }
 
+    void DrawDungeonView()
+    {
+        if (!DrawViewHeader(show_dungeons_, "compass", TR("Dungeon Finder"), TR("Dungeons and Zaishen quests: a click looks for a group"))) return;
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::ToVec4(ui::WithAlpha(ui::color::Background, 0.6f)));
         if (ImGui::BeginChild("##dungeonview", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None)) dungeon_.DrawBody(f_);
         ImGui::EndChild();
@@ -1704,11 +1721,22 @@ private:
         if (dungeon_.TakeCloseRequest()) show_dungeons_ = false;
     }
 
+    void DrawTradeView()
+    {
+        if (!DrawViewHeader(show_trade_, "trade", TR("Trade"), TR("Live trade chat: search it, a click on a name copies it"))) return;
+        trade_.SetShown(true);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ui::ToVec4(ui::WithAlpha(ui::color::Background, 0.6f)));
+        if (ImGui::BeginChild("##tradeview", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_None)) trade_.DrawBody(f_);
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+    }
+
     // ---- conversation ----------------------------------------------------------------------
 
     void OpenChat(int index)
     {
         show_dungeons_ = false;
+        show_trade_ = false;
         open_private_ = -1;
         open_chat_ = index;
         focus_input_ = true;
@@ -1719,6 +1747,7 @@ private:
     void OpenPrivate(int index)
     {
         show_dungeons_ = false;
+        show_trade_ = false;
         open_chat_ = -1;
         open_private_ = index;
         focus_input_ = true;
@@ -2264,6 +2293,7 @@ private:
     dungeonfinder::DungeonPanel dungeon_;
     TradePanel trade_;
     std::atomic<bool> show_dungeons_{false};
+    std::atomic<bool> show_trade_{false};
     std::mutex chat_mutex_;
     GW::HookEntry chat_entry_;
     std::atomic<bool> window_visible_{false};

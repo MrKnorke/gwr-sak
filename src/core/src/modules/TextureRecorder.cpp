@@ -9,6 +9,7 @@
 // listed with a red border and the reason, so nothing on screen goes missing silently.
 #include "BuiltinModules.h"
 #include "TexmodHash.h"
+#include "game/TextureHook.h"
 
 #include <gwr/Log.h>
 #include <gwr/Paths.h>
@@ -17,8 +18,6 @@
 #include <gwr/ui/Theme.h>
 #include <gwr/ui/Widgets.h>
 
-#include <GWCA/Managers/RenderMgr.h>
-#include <GWCA/Utilities/Hooker.h>
 
 #include <d3d9.h>
 #include <imgui.h>
@@ -44,83 +43,12 @@ struct TextureRecorderSettings {
     float thumb_size = 64.0f;
 };
 
-constexpr int kSetTextureIndex = 65;      // IDirect3DDevice9 vtable slot
 constexpr size_t kMaxCaptures = 6000;     // each capture keeps its texture alive
 constexpr auto kForgetSeenAfter = std::chrono::seconds(3);  // pointers may be reused after a release
 
-texmod::Format FromD3D(D3DFORMAT f)
-{
-    switch (f) {
-    case D3DFMT_A8R8G8B8: return texmod::Format::A8R8G8B8;
-    case D3DFMT_X8R8G8B8: return texmod::Format::X8R8G8B8;
-    case D3DFMT_R5G6B5: return texmod::Format::R5G6B5;
-    case D3DFMT_X1R5G5B5: return texmod::Format::X1R5G5B5;
-    case D3DFMT_A1R5G5B5: return texmod::Format::A1R5G5B5;
-    case D3DFMT_A4R4G4B4: return texmod::Format::A4R4G4B4;
-    case D3DFMT_A8: return texmod::Format::A8;
-    case D3DFMT_L8: return texmod::Format::L8;
-    case D3DFMT_A8L8: return texmod::Format::A8L8;
-    case D3DFMT_DXT1: return texmod::Format::DXT1;
-    case D3DFMT_DXT3: return texmod::Format::DXT3;
-    case D3DFMT_DXT5: return texmod::Format::DXT5;
-    default: return texmod::Format::Unknown;
-    }
-}
-
-bool CopyRows(uint8_t* dst, const uint8_t* src, size_t rows, size_t row_bytes, size_t pitch)
-{
-    __try {
-        for (size_t y = 0; y < rows; ++y) memcpy(dst + y * row_bytes, src + y * pitch, row_bytes);
-        return true;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-
-std::string D3DFormatName(D3DFORMAT f)
-{
-    const auto v = static_cast<uint32_t>(f);
-    if (v > 0xFF) {  // FOURCC
-        std::string s;
-        for (int i = 0; i < 4; ++i) {
-            const char c = static_cast<char>((v >> (8 * i)) & 0xFF);
-            s += (c >= 32 && c < 127) ? c : '?';
-        }
-        return s;
-    }
-    return std::format("D3DFMT {}", v);
-}
-
-// Why a texture cannot be hashed, or empty when it can (lockable and in a known format).
-std::string Unhashable(const D3DSURFACE_DESC& desc)
-{
-    if (desc.Usage & D3DUSAGE_RENDERTARGET) return "render target: drawn live by the game, texture mods cannot replace it";
-    if (desc.Usage & D3DUSAGE_DEPTHSTENCIL) return "depth buffer";
-    if (desc.Pool == D3DPOOL_DEFAULT && !(desc.Usage & D3DUSAGE_DYNAMIC)) return "static video-memory texture (not lockable)";
-    if (FromD3D(desc.Format) == texmod::Format::Unknown) return "unsupported format " + D3DFormatName(desc.Format);
-    return {};
-}
-
-// Packed top mip level of a lockable texture; empty when it cannot be read.
-std::vector<uint8_t> ReadLevel0(IDirect3DTexture9* tex, D3DSURFACE_DESC& desc, texmod::Format& format)
-{
-    std::vector<uint8_t> data;
-    if (FAILED(tex->GetLevelDesc(0, &desc)) || !Unhashable(desc).empty()) return data;  // DYNAMIC DEFAULT textures are lockable
-    format = FromD3D(desc.Format);
-    const size_t size = texmod::LevelSize(format, desc.Width, desc.Height);
-    if (!size) return data;
-    D3DLOCKED_RECT rect{};
-    if (FAILED(tex->LockRect(0, &rect, nullptr, D3DLOCK_READONLY | D3DLOCK_NOSYSLOCK)) || !rect.pBits || rect.Pitch <= 0) return data;
-    const size_t rows = texmod::IsBlockCompressed(format) ? (desc.Height + 3) / 4 : desc.Height;
-    const size_t row_bytes = size / rows;
-    if (row_bytes <= static_cast<size_t>(rect.Pitch)) {
-        data.resize(size);
-        if (!CopyRows(data.data(), static_cast<const uint8_t*>(rect.pBits), rows, row_bytes, static_cast<size_t>(rect.Pitch))) data.clear();
-    }
-    tex->UnlockRect(0);
-    return data;
-}
+using texhook::FromD3D;
+using texhook::ReadLevel0;
+using texhook::Unhashable;
 
 struct Capture {
     uint32_t hash = 0;
@@ -130,34 +58,16 @@ struct Capture {
     std::string problem;  // non-empty: shown without a hash, this says why
 };
 
-using SetTexture_pt = HRESULT(WINAPI*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
-
-class TextureRecorder;
-TextureRecorder* g_recorder = nullptr;
-SetTexture_pt g_set_texture = nullptr;      // hooked function
-SetTexture_pt g_set_texture_ret = nullptr;  // trampoline
-
 class TextureRecorder final : public sdk::ModuleBase<TextureRecorderSettings> {
 public:
     TextureRecorder() : ModuleBase("texture_recorder") {}
 
-    void __cdecl Initialize() override { g_recorder = this; }
+    void __cdecl Initialize() override {}
 
     void __cdecl Terminate() override
     {
         SetRecording(false);
-        RemoveHook();
         Clear();
-        g_recorder = nullptr;
-    }
-
-    static HRESULT WINAPI OnSetTexture(IDirect3DDevice9* device, DWORD stage, IDirect3DBaseTexture9* texture)
-    {
-        GW::Hook::EnterHook();
-        if (g_recorder && texture) g_recorder->Observe(texture);
-        const HRESULT hr = g_set_texture_ret(device, stage, texture);
-        GW::Hook::LeaveHook();
-        return hr;
     }
 
     void __cdecl Draw(bool* visible) override
@@ -210,35 +120,17 @@ private:
         captures_.push_back({hash, tex, desc.Width, desc.Height, format});
     }
 
-    bool InstallHook()
-    {
-        if (g_set_texture) return true;
-        IDirect3DDevice9* device = GW::Render::GetDevice();
-        if (!device) return false;
-        auto** vtable = *reinterpret_cast<void***>(device);
-        g_set_texture = reinterpret_cast<SetTexture_pt>(vtable[kSetTextureIndex]);
-        if (GW::Hook::CreateHook(&g_set_texture, &TextureRecorder::OnSetTexture, &g_set_texture_ret) != 0) {
-            g_set_texture = nullptr;
-            log::Warn("texture recorder: could not hook SetTexture");
-            return false;
-        }
-        GW::Hook::EnableHooks(g_set_texture);
-        return true;
-    }
-
-    static void RemoveHook()
-    {
-        if (!g_set_texture) return;
-        GW::Hook::DisableHooks(g_set_texture);
-        GW::Hook::RemoveHook(g_set_texture);
-        g_set_texture = nullptr;
-    }
-
     void SetRecording(bool on)
     {
-        if (on && !InstallHook()) {
-            sdk::Toast(sdk::LogLevel::Warn, TR("Texture recorder: Direct3D 9 device not available"));
-            return;
+        if (on == recording_) return;
+        if (on) {
+            if (!texhook::Subscribe(this, [this](IDirect3DBaseTexture9*& texture) { Observe(texture); })) {
+                sdk::Toast(sdk::LogLevel::Warn, TR("Texture recorder: Direct3D 9 device not available"));
+                return;
+            }
+        }
+        else {
+            texhook::Unsubscribe(this);
         }
         recording_ = on;
         std::lock_guard lock(mutex_);
