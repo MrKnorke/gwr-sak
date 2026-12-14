@@ -45,7 +45,9 @@
 #include <GWCA/Managers/MerchantMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/StoCMgr.h>
 #include <GWCA/Managers/UIMgr.h>
+#include <GWCA/Packets/StoC.h>
 
 #include <imgui.h>
 
@@ -922,6 +924,25 @@ public:
                                           [this](GW::HookStatus* status, GW::UI::UIMessage, void* wparam, void*) {
                                               if (!status->blocked && wparam) OnIdentifyStarted(static_cast<const GW::UI::UIPacket::kUseKitOnItem*>(wparam));
                                           }, 0x8000);
+        // Salvage all: what the server says about the salvage session, into the log (Salvage all only
+        // stopped after the first item in game and the cause was never seen).
+        namespace P = GW::Packet::StoC;
+        constexpr int kAfterGame = 0x8000;
+        GW::StoC::RegisterPacketCallback<P::SalvageSession>(&salvage_packet_entry_, [this](GW::HookStatus*, P::SalvageSession* p) {
+            if (salvage_running_) SalvageTrace("server: session {} opened for item {} ({} upgrades)", p->salvage_session_id, p->salvage_item_id, p->salvagable_count);
+        }, kAfterGame);
+        GW::StoC::RegisterPacketCallback<P::SalvageSessionCancel>(&salvage_packet_entry_, [this](GW::HookStatus*, P::SalvageSessionCancel*) {
+            if (salvage_running_) SalvageTrace("server: session cancelled");
+        }, kAfterGame);
+        GW::StoC::RegisterPacketCallback<P::SalvageSessionDone>(&salvage_packet_entry_, [this](GW::HookStatus*, P::SalvageSessionDone*) {
+            if (salvage_running_) SalvageTrace("server: session done");
+        }, kAfterGame);
+        GW::StoC::RegisterPacketCallback<P::SalvageSessionSuccess>(&salvage_packet_entry_, [this](GW::HookStatus*, P::SalvageSessionSuccess*) {
+            if (salvage_running_) SalvageTrace("server: salvage success");
+        }, kAfterGame);
+        GW::StoC::RegisterPacketCallback<P::SalvageSessionItemKept>(&salvage_packet_entry_, [this](GW::HookStatus*, P::SalvageSessionItemKept*) {
+            if (salvage_running_) SalvageTrace("server: item kept");
+        }, kAfterGame);
     }
 
     void OnSettingsLoaded() override
@@ -933,6 +954,7 @@ public:
     {
         GW::Items::RemoveItemClickCallback(&click_entry_);
         GW::UI::RemoveUIMessageCallback(&ui_entry_);
+        GW::StoC::RemoveCallbacks(&salvage_packet_entry_);
         GW::Chat::DeleteCommand(&chat_entry_);
         if (salvage_running_) GW::Items::SalvageSessionCancel();
         if (price_thread_.joinable()) price_thread_.join();
@@ -960,6 +982,14 @@ public:
         if (ident_kit_) CheckIdentKit();
         if (ident_all_running_) ContinueIdentifyAll();
         if (drop_.item_id) ContinueDrop();
+        if (apply_item_ && Clock::now() - apply_at_ > std::chrono::milliseconds(500)) {
+            const GW::UI::WindowPosition* pos = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
+            const GW::Item* item = GW::Items::GetItemById(std::exchange(apply_item_, 0u));
+            if (item && NeedsTargetItem(item->type) && pos && pos->visible()) {
+                GW::Items::UseItem(item);
+                sdk::Toast(sdk::LogLevel::Info, TR("Now click the item in the game's inventory to apply it"));
+            }
+        }
         if (std::exchange(account_scan_request_, false)) ScanAccount(true);
         else if (const auto now = Clock::now(); now >= account_next_scan_) {
             account_next_scan_ = now + std::chrono::seconds(10);
@@ -1636,9 +1666,9 @@ private:
                 ImGui::PopStyleColor();
                 if (!it.wiki_name.empty()) {
                     ImGui::SameLine();
-                    const float link_w = ImGui::CalcTextSize("wiki").x;
+                    const float link_w = ImGui::CalcTextSize("GW Wiki").x + ImGui::GetStyle().FramePadding.x * 2;
                     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - link_w));
-                    if (ImGui::TextLink("wiki")) wiki_cache::Open(it.wiki_name);
+                    if (ui::WikiButton()) wiki_cache::Open(it.wiki_name);
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open %s on the Guild Wars Wiki"), it.wiki_name.c_str());
                 }
                 ImGui::PopID();
@@ -1652,6 +1682,10 @@ private:
             cancel_salvage_ = false;
             salvage_running_ = true;
             pending_item_ = 0;
+            stale_cancelled_item_ = 0;
+            traced_window_item_ = 0;
+            session_wait_since_ = {};
+            SalvageTrace("started, {} item(s) in the list", salvage_list_.size());
         }
         ImGui::SameLine();
         if (ui::SecondaryButton(TR("Cancel"), {}, ImVec2(bw, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
@@ -1661,8 +1695,15 @@ private:
         ImGui::EndPopup();
     }
 
+    template <class... Args>
+    void SalvageTrace(std::format_string<Args...> fmt, Args&&... args)
+    {
+        sdk::Log(sdk::LogLevel::Info, id_, "salvage all: {}", std::format(fmt, std::forward<Args>(args)...));
+    }
+
     void StopSalvage(sdk::LogLevel level, const std::string& message)
     {
+        SalvageTrace("stopped after {} item(s): {}", salvaged_, message);
         if (pending_item_) GW::Items::SalvageSessionCancel();
         salvage_running_ = false;
         salvage_finished_ = true;
@@ -1690,23 +1731,47 @@ private:
         return item->slot < items.size() && items[item->slot] == item;
     }
 
+    // The item while it still sits in its bag slot. After the last of an item is salvaged, GetItemById
+    // still returns it with the old quantity (seen in the log 2026-12-13: "session done", then 5 s of
+    // waiting), so Salvage all never saw it go. Like GWToolbox, look at the bag slot instead.
+    static const GW::Item* BagItem(uint32_t item_id)
+    {
+        const GW::Item* item = GW::Items::GetItemById(item_id);
+        return InBagSlot(item) ? item : nullptr;
+    }
+
     static bool StartSalvageChecked(const GW::Item* kit, const GW::Item* item)
     {
         if (!InBagSlot(kit) || !InBagSlot(item) || kit == item || item->equipped) return false;
         return GW::Items::SalvageStart(kit->item_id, item->item_id);
     }
 
-    // A salvage window open for an item other than keep_item is left over from the item before; the
-    // game starts no other salvage while it is open. Closes it; true while it is still open.
-    bool CloseStaleSalvageSession(uint32_t keep_item)
+    // True while a salvage window is open for an item other than keep_item (left over from the item
+    // before). The window of a used-up item closes by itself: GWToolbox never cancels it, and cancelling
+    // it (every 300 ms, as before) let a late "session cancelled" from the server close the next item's
+    // session too, so Salvage all stopped after the first item. Only the window of an item that is still
+    // in the bags is cancelled, and only once.
+    bool StaleSalvageWindowOpen(uint32_t keep_item)
     {
         const auto* info = GW::Items::GetSalvageSessionInfo();
-        if (!info || info->item_id == keep_item) return false;
-        if (Clock::now() - stale_cancel_at_ > std::chrono::milliseconds(300)) {
+        if (!info || !info->item_id || info->item_id == keep_item) return false;
+        if (InBagSlot(GW::Items::GetItemById(info->item_id)) && stale_cancelled_item_ != info->item_id) {
+            SalvageTrace("closing the salvage window of item {}", info->item_id);
             GW::Items::SalvageSessionCancel();
-            stale_cancel_at_ = Clock::now();
+            stale_cancelled_item_ = info->item_id;
         }
         return true;
+    }
+
+    // Writes the salvage window's item to the log when it changes.
+    void TraceSalvageWindow()
+    {
+        const auto* info = GW::Items::GetSalvageSessionInfo();
+        const uint32_t id = info ? info->item_id : 0;
+        if (id == traced_window_item_) return;
+        traced_window_item_ = id;
+        if (id) SalvageTrace("salvage window open for item {}", id);
+        else SalvageTrace("salvage window closed");
     }
 
     void ContinueSalvage()
@@ -1719,20 +1784,21 @@ private:
             StopSalvage(sdk::LogLevel::Warn, TR("Salvage all stopped by the map change"));
             return;
         }
+        TraceSalvageWindow();
         if (pending_item_) {
-            const GW::Item* item = GW::Items::GetItemById(pending_item_);
+            const GW::Item* item = BagItem(pending_item_);
             if (item && item->quantity == pending_quantity_) {
                 // Still on its way. As in GWToolbox, each unit gets exactly one SalvageStart: sending it
                 // again while the game is still busy with the item trips its "targetInventoryId" assertion
                 // (crash, 2026-12-11). No answer within 5 s ends Salvage all instead.
                 const auto* info = GW::Items::GetSalvageSessionInfo();
-                if (info && info->item_id != pending_item_) {
-                    StopSalvage(sdk::LogLevel::Warn, TR("The game opened a salvage window for another item"));
-                    return;
-                }
+                // A window still open for the previous (used-up) stack is not ours: wait for the new
+                // item's own window instead of stopping (the 5 s timeout below still ends a dead start).
+                const bool own_window = info && info->item_id == pending_item_;
                 // Expert kits open the salvage window: take the materials. Like GWToolbox, ask again while
                 // the window stays open; a choice sent before the window is ready is lost.
-                if (info && Clock::now() - materials_at_ > std::chrono::milliseconds(250)) {
+                if (own_window && Clock::now() - materials_at_ > std::chrono::milliseconds(250)) {
+                    SalvageTrace("choosing materials for item {}", pending_item_);
                     if (!GW::Items::SalvageMaterials()) {
                         StopSalvage(sdk::LogLevel::Warn, TR("Could not choose materials in the salvage window"));
                         return;
@@ -1752,16 +1818,15 @@ private:
                 return;
             }
             ++salvaged_;
+            SalvageTrace("item {} salvaged ({} left of it)", pending_item_, item ? item->quantity : 0);
             pending_item_ = 0;
             session_wait_since_ = Clock::now();
         }
-        // The game takes one salvage at a time: close the last item's window (it stays open after the
-        // last of a stack) before the next item starts. A stack's next unit can use the same window.
-        // Never start into a window that is still open: stop if it does not close.
-        if (!salvage_list_.empty() && CloseStaleSalvageSession(salvage_list_.front().item_id)) {
-            if (Clock::now() - session_wait_since_ > std::chrono::seconds(2)) {
-                StopSalvage(sdk::LogLevel::Warn, TR("The game opened a salvage window for another item"));
-            }
+        // The game takes one salvage at a time. A stack's next unit can use the same window; for another
+        // item, give the last window half a second to close, then go on regardless, like Keep salvaging
+        // (a window left over from a used-up item does not stop the game from starting the next one).
+        if (!salvage_list_.empty() && StaleSalvageWindowOpen(salvage_list_.front().item_id) &&
+            Clock::now() - session_wait_since_ < std::chrono::milliseconds(500)) {
             return;
         }
         // Next ticked item that is still where it was.
@@ -1791,6 +1856,7 @@ private:
             pending_at_ = Clock::now();
             materials_at_ = {};
             if (item->quantity <= 1) salvage_list_.erase(salvage_list_.begin());  // stacks stay until used up
+            SalvageTrace("starting item {} (quantity {}, model {}) with kit {}", item->item_id, item->quantity, item->model_id, kit->item_id);
             if (!StartSalvageChecked(kit, item)) {
                 pending_item_ = 0;
                 StopSalvage(sdk::LogLevel::Warn, TR("The game refused to start salvaging"));
@@ -2212,7 +2278,7 @@ private:
         const auto now = Clock::now();
         const auto* info = GW::Items::GetSalvageSessionInfo();
         const bool window = info && info->item_id == repeat_pending_item_;
-        const GW::Item* item = GW::Items::GetItemById(repeat_pending_item_);
+        const GW::Item* item = BagItem(repeat_pending_item_);
         if (!item || item->quantity != repeat_pending_quantity_) {
             // Salvaged. Give its salvage window a moment to close before the next one starts.
             if (repeat_done_at_ == Clock::time_point{}) repeat_done_at_ = now;
@@ -2379,6 +2445,18 @@ private:
             }
             panes_.push_back(std::move(pane));
         }
+        // The bags themselves (backpack, belt pouch, bags 1 and 2) for the column under the character.
+        bag_icons_.clear();
+        for (auto id = static_cast<int>(Bag::Backpack); id <= static_cast<int>(Bag::Bag_2); ++id) {
+            const GW::Bag* bag = GW::Items::GetBag(static_cast<Bag>(id));
+            if (!bag || !bag->items.valid()) continue;
+            BagIcon icon;
+            icon.tile = MakeTile(bag->container_item ? GW::Items::GetItemById(bag->container_item) : nullptr, static_cast<Bag>(id), 0);
+            icon.title = BagTitle(static_cast<Bag>(id));
+            icon.total = bag->items.size();
+            for (uint32_t i = 0; i < bag->items.size(); ++i) icon.used += bag->items[i] ? 1u : 0u;
+            bag_icons_.push_back(std::move(icon));
+        }
         BuildCharacter();
     }
 
@@ -2485,14 +2563,14 @@ private:
             sdk::Toast(sdk::LogLevel::Warn, TR("Only items in your bags can be dropped"));
             return;
         }
+        if (IsStarred(GW::Items::GetItemById(d.item_id))) {
+            sdk::Toast(sdk::LogLevel::Warn, TR("Starred items are not dropped"));
+            return;
+        }
         if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Explorable) {
             // The game cannot drop items in towns and outposts: offer to destroy it instead.
             const GW::Item* item = GW::Items::GetItemById(d.item_id);
             if (!item) return;
-            if (IsStarred(item)) {
-                sdk::Toast(sdk::LogLevel::Warn, TR("Starred items are not dropped"));
-                return;
-            }
             dd_item_ = d.item_id;
             dd_name_ = ItemName(item);
             dd_rarity_ = RarityOf(item);
@@ -2560,7 +2638,7 @@ private:
         // it crashes the game. So the window is opened first, then the game picks the target.
         if (NeedsTargetItem(t.type)) {
             const uint32_t uid = t.item_id;
-            GW::GameThread::Enqueue([uid] {
+            GW::GameThread::Enqueue([this, uid] {
                 const GW::Item* item = GW::Items::GetItemById(uid);
                 if (!item || !NeedsTargetItem(item->type)) return;
                 const GW::UI::WindowPosition* pos = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
@@ -2568,7 +2646,14 @@ private:
                     sdk::Toast(sdk::LogLevel::Warn, TR("The game's inventory window is not available"));
                     return;
                 }
-                if (!pos->visible()) GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
+                if (!pos->visible()) {
+                    // The window's frame is only created a few ticks after it is shown; using the
+                    // item before that trips the game's "frameId" assertion (crash seen 2026-12-13).
+                    GW::UI::SetWindowVisible(GW::UI::WindowID_InventoryBags, true);
+                    apply_item_ = uid;
+                    apply_at_ = Clock::now();
+                    return;
+                }
                 GW::Items::UseItem(item);
                 sdk::Toast(sdk::LogLevel::Info, TR("Now click the item in the game's inventory to apply it"));
             });
@@ -2670,9 +2755,10 @@ private:
                 BuildPanes();
                 next_build_ = now + std::chrono::milliseconds(300);
             }
-            ui::TextSecondary("%s", TRF("{} / {} slots used    Merchant {}    Trader {}{}{}", used_slots_, total_slots_, inv::FormatGold(merchant_total_),
-                                                trader_total_ ? inv::FormatGold(trader_total_) : std::string("-"), PriceStatus(),
-                                                any_stale_ ? TR("    Storage as last seen in an outpost") : "")
+            ui::TextSecondary("%s", (TRF("{} / {} slots used    Merchant {}    Trader {}{}{}", used_slots_, total_slots_, inv::FormatGold(merchant_total_),
+                                                 trader_total_ ? inv::FormatGold(trader_total_) : std::string("-"), PriceStatus(),
+                                                 any_stale_ ? TR("    Storage as last seen in an outpost") : "")
+                                         + "    " + XunlaiGoldText())
                                         .c_str());
             DrawXunlaiBar();
             DrawActionsBar();
@@ -2792,19 +2878,22 @@ private:
         return w <= ImGui::GetContentRegionAvail().x;
     }
 
-    void DrawXunlaiBar()
+    // Gold on you / in the chest, shown in the info line above the buttons.
+    static std::string XunlaiGoldText()
     {
         const uint32_t on_char = GW::Items::GetGoldAmountOnCharacter();
         // Melandru's Accord characters have no Xunlai storage: only the gold they carry.
+        if (IsMelandrusAccord()) return TRF("Gold  {} on you", inv::FormatGold(on_char));
+        return TRF("Gold {} / {}", inv::FormatGold(on_char), inv::FormatGold(GW::Items::GetGoldAmountInStorage()));
+    }
+
+    void DrawXunlaiBar()
+    {
+        const uint32_t on_char = GW::Items::GetGoldAmountOnCharacter();
         if (IsMelandrusAccord()) {
-            const std::string gold = TRF("Gold  {} on you", inv::FormatGold(on_char));
-            const float gold_w = ImGui::CalcTextSize(gold.c_str()).x;
             ImGui::PushFont(nullptr, ui::kFontSizeSmall);
-            const bool compact = !BarFits(gold_w, {TR("Identify"), TR("Salvage")});
+            const bool compact = !BarFits(0.f, {TR("Identify"), TR("Salvage")});
             ImGui::PopFont();
-            ImGui::AlignTextToFramePadding();
-            ui::TextSecondary("%s", gold.c_str());
-            ImGui::SameLine();
             ImGui::PushFont(nullptr, ui::kFontSizeSmall);
             DrawIdentifyAllButton(compact);
             ImGui::SameLine();
@@ -2818,16 +2907,11 @@ private:
         const uint32_t can_deposit = std::min(on_char, kMaxGoldInStorage - std::min(in_storage, kMaxGoldInStorage));
         const uint32_t can_withdraw = std::min(in_storage, kMaxGoldOnCharacter - std::min(on_char, kMaxGoldOnCharacter));
 
-        const std::string gold = TRF("Gold {} / {}", inv::FormatGold(on_char), inv::FormatGold(in_storage));
-        const float gold_w = ImGui::CalcTextSize(gold.c_str()).x;
         ImGui::PushFont(nullptr, ui::kFontSizeSmall);
         // Too narrow for the labels: show only the icons (the tooltips still say what they do).
-        const bool compact = !BarFits(gold_w, {TR("Deposit"), TR("Withdraw"), TR("Store mats"), TR("Identify"), TR("Salvage")});
+        const bool compact = !BarFits(0.f, {TR("Deposit"), TR("Withdraw"), TR("Store mats"), TR("Identify"), TR("Salvage")});
         ImGui::PopFont();
 
-        ImGui::AlignTextToFramePadding();
-        ui::TextSecondary("%s", gold.c_str());
-        ImGui::SameLine();
         ImGui::PushFont(nullptr, ui::kFontSizeSmall);
         if (ui::SecondaryButton(compact ? "##xunlai_deposit" : TR("Deposit"), "arrow-down", ImVec2(0, 0), usable && can_deposit)) OpenGoldPopup(true, can_deposit);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip(usable ? TR("Deposit gold") : TR("In an outpost with Xunlai storage only"));
@@ -3173,6 +3257,47 @@ private:
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Show and change the equipment of you or one of your heroes in the party"));
     }
 
+    // The bags you carry, under the character choice: icon, used/total slots, name on hover.
+    void DrawBagIcons()
+    {
+        if (bag_icons_.empty()) return;
+        const float s = sdk::Scale();
+        const float gap = 3.0f * s;
+        const float width = CharacterColumnWidth();
+        const float size = std::min(CharacterTile(), (width - gap * static_cast<float>(bag_icons_.size() - 1)) / static_cast<float>(bag_icons_.size()));
+        ImGui::Spacing();
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+        for (size_t i = 0; i < bag_icons_.size(); ++i) {
+            const BagIcon& b = bag_icons_[i];
+            if (i) ImGui::SameLine();
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::InvisibleButton("##bag", ImVec2(size, size));
+            const bool hovered = ImGui::IsItemHovered();
+            const ImVec2 p0 = ImGui::GetItemRectMin();
+            const ImVec2 p1 = ImGui::GetItemRectMax();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            const float rounding = 4.0f * s;
+            draw->AddRectFilled(p0, p1, hovered ? ui::color::SurfaceHover : ui::color::SurfaceRaised, rounding);
+            const float pad = 3.0f * s;
+            if (const ImTextureID icon = b.tile.item_id ? gw_dat::ItemIcon(b.tile.icon_file) : ImTextureID{}) {
+                draw->AddImage(ImTextureRef(icon), ImVec2(p0.x + pad, p0.y + pad), ImVec2(p1.x - pad, p1.y - pad));
+            }
+            else {
+                draw->AddRect(p0, p1, ui::WithAlpha(ui::color::Hairline, 0.6f), rounding);
+            }
+            const std::string fill = std::to_string(b.used) + "/" + std::to_string(b.total);
+            const float label_size = std::max(9.0f * s, size * 0.24f);
+            const ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(label_size, FLT_MAX, 0.0f, fill.c_str());
+            ShadowText(draw, label_size, ImVec2(p1.x - ts.x - 2.0f * s, p1.y - ts.y - 1.0f * s), b.used >= b.total ? ui::color::Accent : ui::color::Text, fill.c_str());
+            if (hovered) {
+                const std::string& name = b.tile.name.empty() ? b.title : b.tile.name;
+                ImGui::SetTooltip("%s\n%s", name.c_str(), fill.c_str());
+            }
+            ImGui::PopID();
+        }
+        ImGui::PopStyleVar();
+    }
+
     void SetCharacterChoice(uint32_t hero_id)
     {
         char_hero_ = hero_id;
@@ -3245,6 +3370,7 @@ private:
         ImGui::PopStyleVar();
 
         DrawCharacterChoice();
+        DrawBagIcons();
         // Equipment and the combo must fit: DrawOverview keeps the window at least this tall.
         char_content_h_ = ImGui::GetCursorPosY() + ImGui::GetStyle().WindowPadding.y;
     }
@@ -3472,7 +3598,9 @@ private:
             if (const char* trader = TraderPage(t)) {
                 ImGui::TextDisabled(TR("Traded at:"));
                 ImGui::SameLine();
-                if (ImGui::TextLink(trader)) wiki_cache::Open(trader);
+                ImGui::TextUnformatted(trader);
+                ImGui::SameLine();
+                if (ui::WikiButton(trader)) wiki_cache::Open(trader);
             }
         }
     }
@@ -3693,6 +3821,10 @@ private:
     // Game thread.
     void StartDrop(const GW::Item* item, uint32_t quantity)
     {
+        if (IsStarred(item)) {
+            sdk::Toast(sdk::LogLevel::Warn, TR("Starred items are not dropped"));
+            return;
+        }
         const uint32_t amount = std::clamp<uint32_t>(quantity, 1, std::max<uint16_t>(item->quantity, 1));
         if (!SendDrop(item->item_id, amount)) {
             sdk::Toast(sdk::LogLevel::Warn, TR("The game refused to drop the item"));
@@ -3826,8 +3958,10 @@ private:
     {
         ImGui::Spacing();
         ImGui::PushFont(sdk::Host().font_bold, ui::kFontSize);
-        if (ImGui::TextLink(c.name.c_str())) wiki_cache::Open(c.name);
+        ImGui::TextUnformatted(c.name.c_str());
         ImGui::PopFont();
+        ImGui::SameLine();
+        if (ui::WikiButton(c.name.c_str())) wiki_cache::Open(c.name);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open %s on the wiki"), c.name.c_str());
         const auto labelled = [](const char* label, const std::string& value) {
             if (value.empty()) return;
@@ -3869,7 +4003,9 @@ private:
                     ImGui::TableNextColumn();
                     if (col == item_column && !cell.link.empty() && !cell.text.empty()) {
                         ImGui::PushID(static_cast<int>(r));
-                        if (ImGui::TextLink(cell.text.c_str())) wiki_cache::Open(cell.link);
+                        ImGui::TextUnformatted(cell.text.c_str());
+                        ImGui::SameLine();
+                        if (ui::WikiButton()) wiki_cache::Open(cell.link);
                         if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open %s on the wiki"), cell.link.c_str());
                         ImGui::PopID();
                     }
@@ -3914,9 +4050,9 @@ private:
         if (!t->identified) sub += sub.empty() ? "Unidentified" : ", unidentified";
         if (!sub.empty()) ImGui::TextDisabled("%s", sub.c_str());
         if (!t->wiki_name.empty()) {
-            ImGui::TextDisabled(TR("Wiki:"));
+            ImGui::TextDisabled("%s", t->wiki_name.c_str());
             ImGui::SameLine();
-            if (ImGui::TextLink(t->wiki_name.c_str())) wiki_cache::Open(t->wiki_name);
+            if (ui::WikiButton()) wiki_cache::Open(t->wiki_name);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open %s on the Guild Wars Wiki"), t->wiki_name.c_str());
         }
         ImGui::EndGroup();
@@ -3938,7 +4074,9 @@ private:
                     first = false;
                     ImGui::SameLine();
                     ImGui::PushID(static_cast<int>(m));
-                    if (ImGui::TextLink(inv::MaterialName(m))) wiki_cache::Open(inv::MaterialName(m));
+                    ImGui::TextUnformatted(inv::MaterialName(m));
+                    ImGui::SameLine();
+                    if (ui::WikiButton()) wiki_cache::Open(inv::MaterialName(m));
                     ImGui::PopID();
                     ImGui::SameLine(0.0f, 0.0f);
                 }
@@ -3962,7 +4100,7 @@ private:
         if (t->nicholas) {
             any = true;
             ImGui::TextColored(ui::ToVec4(RarityColor(inv::Rarity::Green)), "%s", NicholasText(*t->nicholas).c_str());
-            if (ImGui::TextLink(TR("Nicholas the Traveler"))) wiki_cache::Open("Nicholas the Traveler");
+            if (ui::WikiButton()) wiki_cache::Open("Nicholas the Traveler");
         }
         if (!info) {
             ImGui::TextDisabled(TR("No English name to look up yet."));
@@ -3984,7 +4122,7 @@ private:
             if (!any) ImGui::TextDisabled(TR("No collector takes this item."));
         }
         ImGui::Spacing();
-        if (!t->wiki_name.empty() && ui::SecondaryButton(TR("Open on the wiki"), "globe", ImVec2(-1.0f, 0))) wiki_cache::Open(t->wiki_name);
+        if (!t->wiki_name.empty() && ui::SecondaryButton("GW Wiki", "globe", ImVec2(-1.0f, 0))) wiki_cache::Open(t->wiki_name);
         ImGui::PopTextWrapPos();
     }
 
@@ -4014,6 +4152,8 @@ private:
     Mover mover_;
     DragItem drag_last_{};
     int drag_frame_ = -100;
+    uint32_t apply_item_ = 0;          // rune/insignia/upgrade waiting for the game's inventory window to exist
+    Clock::time_point apply_at_{};
 
     uint32_t last_click_item_ = 0;
     Clock::time_point last_click_at_{};
@@ -4051,6 +4191,13 @@ private:
         uint32_t agent_id;
     };
     std::vector<PartyHero> party_heroes_;
+    struct BagIcon {
+        Tile tile;  // the bag item itself
+        std::string title;
+        uint32_t used = 0;
+        uint32_t total = 0;
+    };
+    std::vector<BagIcon> bag_icons_;
     uint32_t char_hero_ = 0;
     float overview_header_h_ = 0.0f; // window y where the grid and character column start (last frame)
     float char_content_h_ = 0.0f;    // character column height down to the hero combo (last frame)
@@ -4130,7 +4277,9 @@ private:
     Clock::time_point materials_at_{};
     Clock::time_point pending_at_{};
     Clock::time_point session_wait_since_{};
-    Clock::time_point stale_cancel_at_{};
+    uint32_t stale_cancelled_item_ = 0;  // a leftover salvage window is closed once, never again
+    uint32_t traced_window_item_ = 0;    // last salvage window item written to the log
+    GW::HookEntry salvage_packet_entry_;
 
     SortTarget sort_request_ = SortTarget::None;
     SortTarget sort_target_ = SortTarget::None;

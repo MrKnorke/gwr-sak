@@ -1,4 +1,5 @@
 #include "BuiltinModules.h"
+#include "TargetInfoPanel.h"
 
 #include "GameText.h"
 #include "SkillIcons.h"
@@ -69,6 +70,7 @@ struct TargetHealthSettings {
     float status_icon_size = 24.0f;
     std::vector<HealthThreshold> thresholds;
     bool thresholds_seeded = false;
+    TargetInfoSettings info;  // the wiki window (formerly the separate Target Info module)
 };
 
 class TargetHealth final : public sdk::ModuleBase<TargetHealthSettings> {
@@ -104,11 +106,14 @@ public:
         GW::StoC::RemoveCallbacks(&value_entry_);
         GW::StoC::RemoveCallbacks(&value_target_entry_);
         GW::StoC::RemoveCallbacks(&map_entry_);
+        info_panel_.Terminate();
     }
 
     void __cdecl Draw(bool* visible) override
     {
-        if (!*visible) return;
+        // The normal target window is always drawn while the module is active; the top-bar toggle only
+        // shows or hides the wiki detail window.
+        info_panel_.Draw(settings_.info, visible);
         if (settings_.hide_in_outposts && GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost && !sdk::LayoutMode()) return;
         // Nothing targeted: the window is hidden, in layout mode too.
         const GW::Agent* agent = GW::Agents::GetTarget();
@@ -188,6 +193,24 @@ public:
 
     void __cdecl DrawSettings() override
     {
+        bool changed = false;
+        if (ImGui::BeginTabBar("##target_tabs")) {
+            if (ImGui::BeginTabItem(TR("Display"))) {
+                changed |= DrawDisplaySettings();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(TR("Wiki info"))) {
+                changed |= info_panel_.DrawSettings(settings_.info);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
+        }
+        if (changed) RequestSave();
+    }
+
+private:
+    bool DrawDisplaySettings()
+    {
         bool changed = ImGui::Checkbox(TR("Show health bar"), &settings_.show_bar);
         changed |= ImGui::Checkbox(TR("Show absolute HP (when the game reports it)"), &settings_.show_absolute);
         changed |= ImGui::Checkbox(TR("Show target name and level"), &settings_.show_name);
@@ -227,8 +250,10 @@ public:
             changed |= ImGui::SliderFloat(TR("Status icon size"), &settings_.status_icon_size, 12.0f, 64.0f, TR("%.0f px"));
         }
         changed |= DrawThresholds();
-        if (changed) RequestSave();
+        return changed;
     }
+
+    TargetInfoPanel info_panel_;
 
 protected:
     void OnSettingsLoaded() override
@@ -343,14 +368,14 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(4, 4));
         const bool open = ImGui::Begin("##gwr_target_clear", nullptr,
                                        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
-                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
-        ImGui::PopStyleVar(3);
+                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
+                                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);        ImGui::PopStyleVar(3);
         if (open) {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const bool clicked = ImGui::InvisibleButton("##clear", ImVec2(s, s));
             const bool hovered = ImGui::IsItemHovered();
             auto* draw = ImGui::GetWindowDrawList();
-            if (hovered) draw->AddRectFilled(p, ImVec2(p.x + s, p.y + s), IM_COL32(255, 255, 255, 40), 3.0f * sdk::Scale());
+            draw->AddRectFilled(p, ImVec2(p.x + s, p.y + s), hovered ? IM_COL32(200, 40, 40, 230) : IM_COL32(0, 0, 0, 140), 3.0f * sdk::Scale());
             const float m = s * 0.28f;
             const ImVec2 a(p.x + m, p.y + m), b(p.x + s - m, p.y + s - m);
             const float thick = 1.6f * sdk::Scale();
@@ -638,7 +663,25 @@ private:
         if (!settings_.show_name || !target) return {};
         const auto& name = game_text::AgentName(target->agent_id);
         if (name.empty()) return {};
-        return target->level > 0 ? TRF("Lv. {} {}", target->level, name) : name;
+        // Players, heroes and henchmen: show the class; the level only while below the cap.
+        bool ours = target->IsPlayer();
+        if (!ours) {
+            const auto party = game_util::PartyAgentIds(false);
+            ours = std::find(party.begin(), party.end(), target->agent_id) != party.end();
+        }
+        if (!ours) return target->level > 0 ? TRF("Lv. {} {}", target->level, name) : name;
+
+        // Class first, in the usual short form: "W/Rt Lv. 12 Devona".
+        static constexpr const char* kClasses[] = {"", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
+        std::string label = target->level > 0 && target->level < 20 ? TRF("Lv. {} {}", target->level, name) : name;
+        const auto prim = static_cast<unsigned>(target->primary);
+        const auto sec = static_cast<unsigned>(target->secondary);
+        if (prim > 0 && prim < 11) {
+            std::string cls = kClasses[prim];
+            if (sec > 0 && sec < 11) cls += std::string("/") + kClasses[sec];
+            label = cls + " " + label;
+        }
+        return label;
     }
 
     // "250 Gold" / "Bone Staff" in the game's language, with the quantity; empty until decoded.

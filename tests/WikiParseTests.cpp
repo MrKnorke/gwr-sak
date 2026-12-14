@@ -173,3 +173,33 @@ TEST_CASE("weaknesses: lowest armor types, ties, equal ratings and creature type
     CHECK(gwr::wiki::Weaknesses(page) == std::vector<W>{{"Fire", false, false}, {"Slashing", true, false}});
     CHECK(gwr::wiki::Weaknesses({}).empty());
 }
+
+TEST_CASE("wiki page: walkthrough with sub-sections, notes boxes and nested lists")
+{
+    constexpr std::string_view kMission = R"(
+<div class="mw-heading mw-heading2"><h2 id="Walkthrough">Walkthrough</h2><span class="mw-editsection"><span class="mw-editsection-bracket">[</span><a href="/x" title="Edit section: Walkthrough">edit</a><span class="mw-editsection-bracket">]</span></span></div>
+<p>Keep <a href="/wiki/Rurik" title="Rurik">Rurik</a> alive (he uses <a title="Defensive Stance">Defensive Stance</a>).
+</p><p><small></small></p>
+<div style="margin: 1em;"><strong class="hiddenlinks"><span typeof="mw:File"><a href="/wiki/File:Bug.png"><img alt="Bug" src="/b.png" /></a></span> <a href="/wiki/Bug" title="Bug">Bug</a>.</strong>Rurik can get stuck.</div>
+<div class="mw-heading mw-heading3"><h3 id="Bonus">Bonus</h3><span class="mw-editsection">[<a>edit</a>]</span></div>
+<p>Talk to <a title="Breena Stavinson">Breena Stavinson</a> &amp; follow the Charr.</p>
+<dl><dt>Defend the gates</dt></dl>
+<ul><li><i>Pro:</i> safe.<ul><li>Really.</li></ul></li>
+<li>Second</li></ul>
+<table><tr><td>left out</td></tr></table>
+<div class="mw-heading mw-heading2"><h2 id="NPCs">NPCs</h2></div>
+)";
+    using gwr::wiki::TextBlock;
+    using K = TextBlock::Kind;
+    const auto page = gwr::wiki::Parse(kMission);
+    CHECK(page.walkthrough == std::vector<TextBlock>{
+                                  {K::Text, 0, "Keep Rurik alive (he uses Defensive Stance)."},
+                                  {K::Text, 0, "Bug. Rurik can get stuck."},
+                                  {K::Heading, 3, "Bonus"},
+                                  {K::Text, 0, "Talk to Breena Stavinson & follow the Charr."},
+                                  {K::Heading, 5, "Defend the gates"},
+                                  {K::Bullet, 0, "Pro: safe."},
+                                  {K::Bullet, 1, "Really."},
+                                  {K::Bullet, 0, "Second"},
+                              });
+}

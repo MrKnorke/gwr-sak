@@ -18,5 +18,9 @@ bool OutpostFor(uint32_t map_id, uint32_t* outpost, float* world_x, float* world
 // Travels to the nearest unlocked outpost of a map: through the Travel module when it is
 // loaded (retry when full, passage scrolls), else directly in the current district.
 void TravelToMap(uint32_t map_id);
+// GWToolbox's quest double click: to the outpost nearest to where a quest in your log takes
+// place. Only from an outpost, and only while the Travel module's setting allows it. Returns
+// whether it set off (a target was found), so a caller may close its window.
+bool TravelToQuest(uint32_t quest_id);
 
 }

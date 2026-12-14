@@ -28,12 +28,17 @@
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/QuestMgr.h>
 #include <GWCA/Managers/UIMgr.h>
+#include <GWCA/Utilities/Hooker.h>
+#include <GWCA/Utilities/Scanner.h>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
 
+#include <Windows.h>
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -62,6 +67,7 @@ struct TravelSettings {
     bool show_zaishen_buttons = true;
     bool show_scroll_buttons = true;
     bool show_nearest_button = true;
+    bool quest_double_click = true;  // double click a quest in the quest log: travel to the nearest outpost
     std::vector<Destination> favorites = {
         {static_cast<uint32_t>(MapID::Temple_of_the_Ages)},       {static_cast<uint32_t>(MapID::Domain_of_Anguish)},
         {static_cast<uint32_t>(MapID::Kamadan_Jewel_of_Istan_outpost)}, {static_cast<uint32_t>(MapID::Embark_Beach)},
@@ -194,6 +200,18 @@ MapID NearestOutpostToPlayer()
     return NearestOutpostToWorldPos(GW::Map::GetMapInfo(GW::Map::GetMapID()), world.x, world.y);
 }
 
+// Where a quest in your log takes place: its destination, else (quests that end where they
+// began) the map it came from. None if the quest is not in your log.
+MapID QuestTarget(uint32_t quest_id)
+{
+    const auto* q = GW::QuestMgr::GetQuest(static_cast<GW::Constants::QuestID>(quest_id));
+    if (!q) return MapID::None;
+    for (const auto map : {q->map_to, q->map_from}) {
+        if (map != MapID::None && map < MapID::Count) return map;
+    }
+    return MapID::None;
+}
+
 // GWToolbox GetNearestOutpost: fewest map borders away, then the larger party size, then
 // world map distance; maps not linked by borders fall back to world map distance.
 MapID NearestOutpost(MapID map_to)
@@ -267,6 +285,50 @@ std::string ZaishenName(const daily::Entry& e)
 class Travel;
 Travel* g_travel = nullptr;
 
+// GWToolbox QuestModule: double click on a quest in the game's quest log. Every list control
+// (CtlFrameList) shares one UI callback; the hook keeps the clicks on rows of the "Quest" frame.
+// A row's child offset is 0x8000xxxx with the quest id in the low word. The game does not tell
+// us about a second click on the active quest (kSendSetActiveQuest only comes when it changes),
+// so the double click has to be caught here.
+GW::UI::UIInteractionCallback g_quest_row_func = nullptr;
+GW::UI::UIInteractionCallback g_quest_row_ret = nullptr;
+std::atomic<uint32_t> g_quest_travel{0};  // quest double clicked in the log, handled in Update
+uint32_t g_last_row_quest = 0;
+DWORD g_last_row_click = 0;
+
+bool InQuestLog(uint32_t frame_id)
+{
+    GW::UI::Frame* const quest_log = GW::UI::GetFrameByLabel(L"Quest");
+    if (!quest_log) return false;
+    for (auto* f = GW::UI::GetFrameById(frame_id); f; f = GW::UI::GetParentFrame(f)) {
+        if (f == quest_log) return true;
+    }
+    return false;
+}
+
+void __cdecl OnQuestLogRow(GW::UI::InteractionMessage* message, void* wparam, void* lparam)
+{
+    GW::Hook::EnterHook();
+    g_quest_row_ret(message, wparam, lparam);
+    if (message && wparam && message->message_id == GW::UI::UIMessage::kMouseClick2) {
+        const auto* packet = static_cast<const GW::UI::UIPacket::kMouseAction*>(wparam);
+        if (packet->current_state == GW::UI::UIPacket::ActionState::MouseClick && (packet->child_offset_id & 0xffff0000) == 0x80000000 &&
+            InQuestLog(message->frame_id)) {
+            const uint32_t quest_id = packet->child_offset_id & 0xffff;
+            const DWORD now = GetTickCount();
+            if (quest_id && quest_id == g_last_row_quest && now - g_last_row_click <= GetDoubleClickTime()) {
+                g_quest_travel = quest_id;
+                g_last_row_quest = 0;
+            }
+            else {
+                g_last_row_quest = quest_id;
+                g_last_row_click = now;
+            }
+        }
+    }
+    GW::Hook::LeaveHook();
+}
+
 class Travel final : public sdk::ModuleBase<TravelSettings> {
 public:
     Travel() : ModuleBase("travel") {}
@@ -281,12 +343,14 @@ public:
                 OnUIMessage(status, id, wparam);
             }, 0x100);
         }
+        InstallQuestLogHook();
     }
 
     void __cdecl Terminate() override
     {
         GW::Chat::DeleteCommand(&chat_entry_);
         GW::UI::RemoveUIMessageCallback(&ui_entry_);
+        RemoveQuestLogHook();
         g_travel = nullptr;
     }
 
@@ -296,6 +360,7 @@ public:
             retry_at_.reset();
             SendTravel(pending_);
         }
+        if (const uint32_t quest_id = g_quest_travel.exchange(0)) TravelToQuest(quest_id);
         UpdateScroll();
     }
 
@@ -446,6 +511,8 @@ public:
         c |= ui::CheckboxHelp(TR("Show Urgoz's Warren and The Deep buttons"), &settings_.show_scroll_buttons,
                               TR("Travels to Embark Beach and uses the passage scroll from your bags or Xunlai storage."));
         c |= ImGui::Checkbox(TR("Show a nearest outpost button in explorable areas"), &settings_.show_nearest_button);
+        c |= ui::CheckboxHelp(TR("Double click a quest to travel"), &settings_.quest_double_click,
+                              TR("Double click a quest in the quest log or in easyQuest to travel to the outpost nearest to where it takes place. Only in an outpost, like GWToolbox."));
         ImGui::SeparatorText(TR("/tp aliases"));
         std::string remove;
         for (auto& [alias, dest] : settings_.aliases) {
@@ -522,6 +589,18 @@ public:
 
     void TravelToMap(uint32_t map_id) { TravelTo({map_id, 0}); }
 
+    // GWToolbox QuestModule: double click on a quest (quest log or easyQuest) travels to the
+    // outpost nearest to where it takes place. Only from an outpost, so a double click never
+    // pulls you out of an explorable area.
+    bool TravelToQuest(uint32_t quest_id)
+    {
+        if (!settings_.quest_double_click || GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return false;
+        const MapID target = QuestTarget(quest_id);
+        if (target == MapID::None) return false;
+        TravelNearest(target);
+        return true;
+    }
+
     // GWToolbox DailyQuests "travel": quest giver first, then where the quest takes place.
     void TravelZaishen(travel_api::Zaishen kind)
     {
@@ -593,6 +672,33 @@ private:
         if (!(retrying_ && settings_.retry_when_full && msg && msg->message && *msg->message == 0xb25)) return;
         status->blocked = true;
         retry_at_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    }
+
+    void InstallQuestLogHook()
+    {
+        if (g_quest_row_func) return;
+        const uintptr_t assertion = GW::Scanner::FindAssertion("CtlFrameList.cpp", "selection", 0, 0);
+        const uintptr_t func = assertion ? GW::Scanner::ToFunctionStart(assertion, 0xfff) : 0;
+        if (!func) {
+            sdk::Log(sdk::LogLevel::Warn, id_, "quest log list callback not found: double click on a quest will not travel");
+            return;
+        }
+        g_quest_row_func = reinterpret_cast<GW::UI::UIInteractionCallback>(func);
+        if (GW::Hook::CreateHook(&g_quest_row_func, &OnQuestLogRow, &g_quest_row_ret) != 0) {
+            sdk::Log(sdk::LogLevel::Warn, id_, "could not hook the quest log list callback");
+            g_quest_row_func = nullptr;
+            return;
+        }
+        GW::Hook::EnableHooks(g_quest_row_func);
+    }
+
+    static void RemoveQuestLogHook()
+    {
+        if (!g_quest_row_func) return;
+        GW::Hook::DisableHooks(g_quest_row_func);
+        GW::Hook::RemoveHook(g_quest_row_func);
+        g_quest_row_func = nullptr;
+        g_quest_travel = 0;
     }
 
     void BuildList()
@@ -790,6 +896,16 @@ void TravelToMap(uint32_t map_id)
         return;
     }
     GW::GameThread::Enqueue([id] { GW::Map::Travel(id, District::Current, 0); });
+}
+
+bool TravelToQuest(uint32_t quest_id)
+{
+    if (g_travel) return g_travel->TravelToQuest(quest_id);
+    if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return false;
+    const MapID target = QuestTarget(quest_id);
+    if (target == MapID::None) return false;
+    TravelToMap(static_cast<uint32_t>(target));
+    return true;
 }
 
 }

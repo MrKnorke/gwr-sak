@@ -15,7 +15,6 @@ sdk::IModule* CreateBuiltinModule(std::string_view id)
         {"skillbar", CreateSkillbar},
         {"effect_durations", CreateEffectDurations},
         {"bonds", CreateBonds},
-        {"target_info", CreateTargetInfo},
         {"travel", CreateTravel},
         {"pcons", CreatePcons},
         {"builds", CreateBuilds},
@@ -23,6 +22,7 @@ sdk::IModule* CreateBuiltinModule(std::string_view id)
         {"hero_builds", CreateHeroBuilds},
         {"hero_board", CreateHeroBoard},
         {"hotkeys", CreateHotkeys},
+        {"action_bar", CreateActionBar},
         {"alcohol", CreateAlcohol},
         {"latency", CreateLatency},
         {"distance", CreateDistance},
@@ -30,7 +30,6 @@ sdk::IModule* CreateBuiltinModule(std::string_view id)
         {"skill_monitor", CreateSkillMonitor},
         {"vanquish", CreateVanquish},
         {"damage", CreateDamage},
-        {"party_statistics", CreatePartyStatistics},
         {"daily_quests", CreateDailyQuests},
         {"chat_commands", CreateChatCommands},
         {"minimap", CreateMinimap},
@@ -50,7 +49,7 @@ sdk::IModule* CreateBuiltinModule(std::string_view id)
         {"party_window_compact", CreatePartyWindowCompact},
         {"ui_storage", CreateUiStorage},
         {"hall_of_monuments", CreateHallOfMonuments},
-        {"history", CreateHistory},
+        {"item_collector", CreateItemCollector},
     };
     const auto it = factories.find(id);
     return it == factories.end() ? nullptr : it->second();

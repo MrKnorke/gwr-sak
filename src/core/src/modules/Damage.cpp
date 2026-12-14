@@ -89,6 +89,11 @@ constexpr auto kStoppedWindow = std::chrono::milliseconds(500);
 constexpr auto kFoeCastWindow = std::chrono::milliseconds(1000);
 // A block shown over an ally counts against the foe that started an attack on them at most this long before.
 constexpr auto kAttackWindow = std::chrono::milliseconds(3000);
+// Pet damage fallback: a foe's health loss counts for a pet that attacked it this recently, once no damage packet
+// has explained it within kPetPacketDelay. Without an attack packet, the pet's foe is the nearest one this close.
+constexpr auto kPetHitWindow = std::chrono::milliseconds(1500);
+constexpr auto kPetPacketDelay = std::chrono::milliseconds(400);
+constexpr float kPetMeleeRange = 250.0f;
 // Text floating over an ally is dropped if the game has not decoded it by then.
 constexpr auto kOverheadDecodeWait = std::chrono::milliseconds(2000);
 // Highest title rank a title skill scales with (Sunspear).
@@ -517,6 +522,7 @@ public:
         }
         if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Loading) {
             ScanCompanions(now);
+            UpdatePetDamage(now);
             UpdatePips(now);
             UpdateGuards(now);
             ExpireFoeCasts(now);
@@ -790,6 +796,29 @@ private:
         return std::ranges::find(party_, id) != party_.end() || owner_.contains(id) || bar_ids_.contains(id);
     }
 
+    // A pet, spirit or minion that dealt damage without an owner yet (it was there before the scan, or its spawn was missed):
+    // the owner is taken to be the nearest party member.
+    bool AdoptCompanion(const GW::AgentLiving& l)
+    {
+        using A = GW::Constants::Allegiance;
+        if (l.allegiance != A::Spirit_Pet && l.allegiance != A::Minion) return false;
+        uint32_t best = 0;
+        float best_dist = 1e30f;
+        for (const auto id : core_) {
+            const auto* o = Living(id);
+            if (!o) continue;
+            const float d = std::hypot(o->pos.x - l.pos.x, o->pos.y - l.pos.y);
+            if (d < best_dist) {
+                best = id;
+                best_dist = d;
+            }
+        }
+        if (!best) return false;
+        owner_[l.agent_id] = best;
+        seen_.insert(l.agent_id);
+        return true;
+    }
+
     void ScanCompanions(Clock::time_point now)
     {
         if (const auto* world = GW::GetWorldContext(); world && world->pets.valid()) {
@@ -989,12 +1018,20 @@ private:
         if (heal && !friendly) return;
 
         std::scoped_lock lock(mutex_);
-        if (!Tracked(p.cause_id)) return;
         const float magnitude = std::min(heal ? 1.0f - target->hp : target->hp, std::fabs(p.value));
         const long amount = std::lround(magnitude * MaxHp(*target));
+        const auto now = Clock::now();
+        if (!heal) {
+            // Explains this much of the foe's health loss, so the pet fallback does not count it again.
+            if (const auto w = pet_watch_.find(p.target_id); w != pet_watch_.end()) {
+                w->second.explained += std::fabs(p.value) * MaxHp(*target);
+                w->second.explained_at = now;
+            }
+            if (pets_.contains(p.cause_id)) pet_packets_.insert(p.cause_id);
+        }
+        if (!Tracked(p.cause_id) && !AdoptCompanion(*cause)) return;
 
         auto& e = Touch(p.cause_id, cause);
-        const auto now = Clock::now();
         const auto value = static_cast<uint32_t>(std::max(0L, amount));
         if (heal) CreditHealing(e, value, now);
         else CreditDamage(e, value, now);
@@ -1526,7 +1563,10 @@ private:
         case V::instant_skill_activated:
         case V::attack_skill_activated: {
             last_cast_[caster] = now;
-            if (value_id == V::attack_skill_activated) NoteAttack(caster, victim, now);
+            if (value_id == V::attack_skill_activated) {
+                NoteAttack(caster, victim, now);
+                NotePetAttack(caster, victim, now);
+            }
             if (value_id == V::instant_skill_activated) Land(caster, value, victim, now);
             else casting_[caster] = {value, victim};
             const uint8_t kind = RemovalKind(value);
@@ -1557,6 +1597,7 @@ private:
         case V::attack_started:
             CloseFoeCast(caster); // its next hits are the attack's, not the last skill's
             NoteAttack(caster, victim, now);
+            NotePetAttack(caster, victim, now);
             return;
         case V::attack_stopped:
             stopped_[caster] = {0, now};
@@ -1582,6 +1623,100 @@ private:
         const auto* f = Living(foe);
         if (!f || f->allegiance != GW::Constants::Allegiance::Enemy) return;
         attacking_[foe] = {victim, now};
+    }
+
+    // --- pet damage without damage packets -------------------------------------------------------------
+
+    void NotePetAttack(uint32_t pet, uint32_t victim, Clock::time_point now)
+    {
+        if (pet == victim || !pets_.contains(pet)) return;
+        const auto* v = Living(victim);
+        if (!v || v->allegiance != GW::Constants::Allegiance::Enemy) return;
+        pet_attacks_[pet] = {victim, now};
+    }
+
+    // The foe a pet is fighting: the one it last started an attack on, else the nearest foe in melee range while it attacks.
+    uint32_t PetVictim(uint32_t pet_id, const GW::AgentLiving& pet, Clock::time_point now) const
+    {
+        if (const auto it = pet_attacks_.find(pet_id); it != pet_attacks_.end() && now - it->second.second <= kAttackWindow) {
+            if (const auto* v = Living(it->second.first); v && v->GetIsAlive()) return it->second.first;
+        }
+        if (!pet.GetIsAttacking()) return 0;
+        const auto* agents = GW::Agents::GetAgentArray();
+        if (!agents) return 0;
+        uint32_t best = 0;
+        float best_dist = kPetMeleeRange;
+        for (const GW::Agent* a : *agents) {
+            const auto* l = a ? a->GetAsAgentLiving() : nullptr;
+            if (!l || l->allegiance != GW::Constants::Allegiance::Enemy || !l->GetIsAlive()) continue;
+            const float d = std::hypot(l->pos.x - pet.pos.x, l->pos.y - pet.pos.y);
+            if (d < best_dist) {
+                best = l->agent_id;
+                best_dist = d;
+            }
+        }
+        return best;
+    }
+
+    void UpdatePetDamage(Clock::time_point now)
+    {
+        pets_.clear();
+        if (const auto* world = GW::GetWorldContext(); world && world->pets.valid()) {
+            for (const auto& pet : world->pets) {
+                if (pet.agent_id) pets_.insert(pet.agent_id);
+            }
+        }
+        // Which foe each pet without damage packets is hitting.
+        std::map<uint32_t, uint32_t> fighting; // foe -> pet
+        for (const auto id : pets_) {
+            if (pet_packets_.contains(id)) continue;
+            const auto* pet = Living(id);
+            if (!pet || !pet->GetIsAlive()) continue;
+            if (const auto foe = PetVictim(id, *pet, now)) fighting[foe] = id;
+        }
+        for (const auto& [foe, pet] : fighting) {
+            auto& w = pet_watch_[foe];
+            w.last_attack = now;
+            w.pet = pet;
+        }
+
+        for (auto it = pet_watch_.begin(); it != pet_watch_.end();) {
+            auto& w = it->second;
+            const auto* v = Living(it->first);
+            if (v) {
+                const float hp = std::max(0.0f, v->hp);
+                const float max_hp = MaxHp(*v);
+                if (w.last_hp >= 0 && hp < w.last_hp) {
+                    float lost = (w.last_hp - hp) * max_hp;
+                    // Health degeneration is not a hit.
+                    const float dt = std::chrono::duration<float>(now - w.drops_check).count();
+                    if (v->hp_pips < 0 && dt > 0 && dt < 1.0f) lost -= std::fabs(PipRate(*v, max_hp)) * max_hp * dt;
+                    // The killing blow: the foe is dead before the pet's attack shows on it again.
+                    if (lost > 0.5f && w.pet && now - w.last_attack <= kPetHitWindow) w.drops.push_back({w.pet, lost, now});
+                }
+                w.last_hp = hp;
+            }
+            w.drops_check = now;
+            // Damage packets explain the oldest drops first; what they leave over may still match a later drop.
+            for (auto& d : w.drops) {
+                const float take = std::min(d.hp, w.explained);
+                d.hp -= take;
+                w.explained -= take;
+            }
+            if (now - w.explained_at > kPetPacketDelay * 2) w.explained = 0;
+            std::erase_if(w.drops, [&](const PetDrop& d) {
+                if (d.hp <= 0.5f) return true;
+                if (now - d.at < kPetPacketDelay) return false;
+                if (const auto* pet = Living(d.pet)) {
+                    CreditDamage(Touch(d.pet, pet), static_cast<uint32_t>(std::lround(d.hp)), now);
+                }
+                return true;
+            });
+            const bool gone = !v || !v->GetIsAlive();
+            if ((gone || now - w.last_attack > kAttackWindow) && w.drops.empty()) it = pet_watch_.erase(it);
+            else ++it;
+        }
+        std::erase_if(pet_attacks_, [&](const auto& kv) { return now - kv.second.second > kAttackWindow; });
     }
 
     // --- interrupts ---------------------------------------------------------------------------------
@@ -1688,6 +1823,10 @@ private:
         owner_.clear();
         bar_ids_.clear();
         seen_.clear();
+        pets_.clear();
+        pet_packets_.clear();
+        pet_attacks_.clear();
+        pet_watch_.clear();
         pending_.clear();
         casting_.clear();
         pip_targets_.clear();
@@ -1860,6 +1999,26 @@ private:
     std::map<uint32_t, Entry> retired_;           // owner -> totals of companions that are gone
     std::map<uint32_t, uint32_t> owner_;          // companion -> owning party member
     std::set<uint32_t> seen_;                     // companion candidates already looked at
+    // Pet damage: GW sends no damage packet for some pets' hits, so a foe's health loss that no packet explains
+    // while a pet attacks it is credited to the pet.
+    struct PetDrop {
+        uint32_t pet = 0;
+        float hp = 0;               // HP lost
+        Clock::time_point at{};
+    };
+    struct PetWatch {
+        float last_hp = -1;         // health fraction at the last update
+        float explained = 0;        // HP lost through damage packets, not yet matched to a drop
+        Clock::time_point explained_at{};
+        std::vector<PetDrop> drops; // unexplained drops waiting for a late packet
+        Clock::time_point drops_check{};
+        Clock::time_point last_attack{};
+        uint32_t pet = 0;           // the pet that last attacked this foe
+    };
+    std::set<uint32_t> pets_;                         // agent ids of pets (world context)
+    std::set<uint32_t> pet_packets_;                  // pets whose hits arrive as damage packets: no fallback needed
+    std::map<uint32_t, std::pair<uint32_t, Clock::time_point>> pet_attacks_; // pet -> {foe it last attacked, when}
+    std::map<uint32_t, PetWatch> pet_watch_;          // foe -> health watch
     std::map<uint32_t, Clock::time_point> last_cast_;
     std::map<uint32_t, uint8_t> pending_;         // caster -> removal flags of the skill being cast
     std::map<uint32_t, std::pair<uint32_t, uint32_t>> casting_; // caster -> {skill, target} being cast

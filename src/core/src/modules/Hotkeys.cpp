@@ -5,6 +5,7 @@
 #include "BuiltinModules.h"
 #include "Core.h"
 #include "ModuleManager.h"
+#include "HotkeysApi.h"
 #include "PconsApi.h"
 #include "game/BuildLoader.h"
 #include "game/GameText.h"
@@ -53,12 +54,12 @@ inline namespace hotkeys_impl {
 // Saved as numbers: only append.
 enum class Action : int {
     SendChat, UseItem, DropUseBuff, TargetNpc, Move, Dialog, ToggleModule, Pcons, LoadBuild, FlagHero,
-    EquipItem, GameKey, CommandPet, ToggleGroup, Count
+    EquipItem, GameKey, CommandPet, ToggleGroup, ToggleAllWidgets, Count
 };
 
 constexpr std::array<const char*, static_cast<size_t>(Action::Count)> kActionNames = {
     "Send chat", "Use item", "Drop or use buff", "Target NPC", "Move to", "Send dialog", "Show/hide module", "Pcons on/off", "Load build", "Flag hero",
-    "Equip item", "Send game key", "Command pet", "Hotkey group on/off"};
+    "Equip item", "Send game key", "Command pet", "Hotkey group on/off", "All widgets on/off"};
 
 constexpr const char* kInstanceNames[] = {"Anywhere", "Outposts", "Explorable areas"};
 constexpr const char* kToggleModes[] = {"Toggle", "On", "Off"};
@@ -311,9 +312,40 @@ bool IsNearNpc(uint32_t model_id, float range)
     return false;
 }
 
+class Hotkeys;
+Hotkeys* g_hotkeys = nullptr;
+
 class Hotkeys final : public sdk::ModuleBase<HotkeysSettings> {
 public:
     Hotkeys() : ModuleBase("hotkeys") {}
+
+    void __cdecl Initialize() override { g_hotkeys = this; }
+    void __cdecl Terminate() override { g_hotkeys = nullptr; }
+
+    // --- hotkeys_api
+    std::vector<std::string> ApiList() const
+    {
+        std::vector<std::string> out;
+        for (const auto& h : settings_.hotkeys) out.push_back(Describe(h));
+        return out;
+    }
+    bool ApiRun(size_t index, const std::string& name)
+    {
+        if (index >= settings_.hotkeys.size() || (!name.empty() && Describe(settings_.hotkeys[index]) != name)) {
+            const auto it = std::ranges::find_if(settings_.hotkeys, [&](const Hotkey& h) { return Describe(h) == name; });
+            if (it == settings_.hotkeys.end()) {
+                sdk::Toast(sdk::LogLevel::Warn, TRF("Hotkey \"{}\" no longer exists", name));
+                return false;
+            }
+            index = static_cast<size_t>(it - settings_.hotkeys.begin());
+        }
+        if (const char* skip = UnmetCondition(settings_.hotkeys[index])) {
+            sdk::Toast(sdk::LogLevel::Warn, TRF("{} ignored: {}", Describe(settings_.hotkeys[index]), skip));
+            return false;
+        }
+        Queue(index);
+        return true;
+    }
 
     void OnSettingsLoaded() override { RebuildCombos(); }
 
@@ -501,6 +533,7 @@ private:
             const auto* g = FindGroup(h.target_group);
             return TRF("{} group {}", TR(kToggleModes[std::clamp(h.mode, 0, 2)]), g ? g->name : std::string(TR("(none)")));
         }
+        case Action::ToggleAllWidgets: return TRF("{} all widgets", TR(kToggleModes[std::clamp(h.mode, 0, 2)]));
         case Action::Count: break;
         }
         return "?";
@@ -629,6 +662,10 @@ private:
             c |= ImGui::Combo(TR("Mode"), &h.mode, i18n::TrArray(kToggleModes).data(), 3);
             break;
         }
+        case Action::ToggleAllWidgets:
+            c |= ImGui::Combo(TR("Mode"), &h.mode, i18n::TrArray(kToggleModes).data(), 3);
+            ui::TextSecondary(TR("Shows or hides every enabled widget. Toggle brings back the ones that were visible before."));
+            break;
         case Action::Count: break;
         }
 
@@ -1087,6 +1124,38 @@ private:
             sdk::Toast(sdk::LogLevel::Info, TRF("Hotkey group {} {}", g->name, g->active ? "on" : "off"));
             return;
         }
+        case Action::ToggleAllWidgets: {
+            auto& modules = Modules();
+            auto& profile = modules.GetProfile();
+            std::vector<ModuleState*> widgets;
+            std::vector<std::string> wids;
+            bool any_visible = false;
+            for (const auto& m : modules.Catalog()) {
+                if (m.category != Category::Widget || !profile.IsEnabled(m.id)) continue;
+                auto& state = profile.modules[m.id];
+                widgets.push_back(&state);
+                wids.push_back(m.id);
+                any_visible |= state.visible;
+            }
+            const bool show = h.mode == 0 ? !any_visible : h.mode == 1;
+            if (!show) {
+                hidden_widgets_.clear();
+                for (size_t i = 0; i < widgets.size(); ++i) {
+                    if (widgets[i]->visible) hidden_widgets_.push_back(wids[i]);
+                    widgets[i]->visible = false;
+                }
+            }
+            else {
+                // Back to what was shown before the last "off"; everything if nothing is remembered.
+                for (size_t i = 0; i < widgets.size(); ++i) {
+                    widgets[i]->visible = hidden_widgets_.empty() || std::ranges::find(hidden_widgets_, wids[i]) != hidden_widgets_.end();
+                }
+                hidden_widgets_.clear();
+            }
+            modules.MarkProfileDirty();
+            sdk::Toast(sdk::LogLevel::Info, show ? TR("Widgets shown") : TR("Widgets hidden"));
+            return;
+        }
         case Action::Count: return;
         }
         Notify(h);
@@ -1095,6 +1164,7 @@ private:
     std::vector<keys::Combo> combos_;
     std::mutex mutex_;
     std::deque<size_t> queue_;
+    std::vector<std::string> hidden_widgets_;  // widgets that were visible before "all widgets off"
     std::optional<PendingEquip> equip_;
     int recording_ = -1;
     int open_ = -1;
@@ -1102,6 +1172,25 @@ private:
     uint32_t last_map_ = 0;
     GW::Constants::InstanceType last_type_ = GW::Constants::InstanceType::Loading;
 };
+
+}
+
+namespace hotkeys_api {
+
+bool Available()
+{
+    return g_hotkeys != nullptr;
+}
+
+std::vector<std::string> List()
+{
+    return g_hotkeys ? g_hotkeys->ApiList() : std::vector<std::string>{};
+}
+
+bool Run(size_t index, const std::string& name)
+{
+    return g_hotkeys && g_hotkeys->ApiRun(index, name);
+}
 
 }
 

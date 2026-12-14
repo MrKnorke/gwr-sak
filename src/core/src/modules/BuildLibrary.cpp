@@ -166,7 +166,9 @@ public:
             Rescan();
         }
         ImGui::SetNextWindowSize(ImVec2(760, 520), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin(TR("Build Library##gwr"), visible)) {
+        // Never smaller than the chrome (filters + footer) plus the table header and 3 builds.
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0, min_height_), ImVec2(FLT_MAX, FLT_MAX));
+        if (!ImGui::Begin(TR("Build Library##gwr"), visible, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
             ImGui::End();
             return;
         }
@@ -174,7 +176,14 @@ public:
         DrawFilterBar();
         ImGui::Separator();
 
-        const float footer = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetStyle().ItemSpacing.y;
+        // Footer: button row, note field, hero nickname field.
+        const float footer = ImGui::GetFrameHeightWithSpacing() * 3 + ImGui::GetStyle().ItemSpacing.y;
+        {
+            const auto& style = ImGui::GetStyle();
+            const float row_h = ImGui::GetTextLineHeight() + style.CellPadding.y * 2;
+            const float list_min = row_h * 4 + style.WindowPadding.y * 2;  // header + 3 builds + child padding
+            min_height_ = ImGui::GetCursorPosY() + list_min + footer + style.WindowPadding.y;
+        }
         ImGui::BeginChild("##folders", ImVec2(210 * sdk::Scale(), -footer), ImGuiChildFlags_Borders);
         DrawFolderTree(library_.Tree(), true);
         ImGui::EndChild();
@@ -361,10 +370,18 @@ private:
             }
         }
 
-        place(220 * sdk::Scale());
-        if (ProfessionCombo("##mainprof", TR("Primary"), &settings_.main_mask, false)) changed = true;
-        place(220 * sdk::Scale());
-        if (ProfessionCombo("##secprof", TR("Secondary"), &settings_.second_mask, true)) changed = true;
+        // Narrow window: hide the combo boxes first, then all remaining filter buttons.
+        const float width = right - line_start;
+        if (width < 420 * sdk::Scale()) {
+            if (changed) RequestSave();
+            return;
+        }
+        if (width >= 640 * sdk::Scale()) {
+            place(220 * sdk::Scale());
+            if (ProfessionCombo("##mainprof", TR("Primary"), &settings_.main_mask, false)) changed = true;
+            place(220 * sdk::Scale());
+            if (ProfessionCombo("##secprof", TR("Secondary"), &settings_.second_mask, true)) changed = true;
+        }
 
         for (size_t i = 0; i < 3; ++i) {
             const auto label = std::format("{}##f{}", kFlagLabels[i], i);
@@ -493,13 +510,18 @@ private:
         }
 
         constexpr ImGuiTableFlags table_flags = ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+        const float avail_w = ImGui::GetContentRegionAvail().x;
         if (!ImGui::BeginTable("##table", recursive ? 5 : 4, table_flags)) return;
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(TR("Name"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
-        ImGui::TableSetupColumn(TR("Class"), ImGuiTableColumnFlags_WidthStretch, 0.9f);
-        ImGui::TableSetupColumn(TR("Type"), ImGuiTableColumnFlags_WidthStretch, 1.1f);
-        ImGui::TableSetupColumn(TR("Status"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
-        if (recursive) ImGui::TableSetupColumn(TR("Folder"), ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        // Narrow window: drop columns in the order Folder, Status, Type, Class.
+        const auto col_flags = [&](float min_width) {
+            return ImGuiTableColumnFlags_WidthStretch | (avail_w < min_width * sdk::Scale() ? ImGuiTableColumnFlags_Disabled : 0);
+        };
+        ImGui::TableSetupColumn(TR("Class"), col_flags(300), 0.9f);
+        ImGui::TableSetupColumn(TR("Type"), col_flags(420), 1.1f);
+        ImGui::TableSetupColumn(TR("Status"), col_flags(550), 1.3f);
+        if (recursive) ImGui::TableSetupColumn(TR("Folder"), col_flags(700), 1.5f);
         ImGui::TableHeadersRow();
 
         for (size_t i = 0; i < rows.size(); ++i) {
@@ -1066,6 +1088,7 @@ private:
 
     bl::Library library_;
     bool was_visible_ = false;
+    float min_height_ = 300.0f;
     bool show_randomizer_ = false;
     Randomizer randomizer_;
     std::string selected_folder_;

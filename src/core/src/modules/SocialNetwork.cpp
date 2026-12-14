@@ -35,9 +35,14 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/TradeMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
 #include <imgui.h>
+
+#include <Windows.h>
+#include <mmsystem.h>
+#include <cmath>
 
 #include <algorithm>
 #include <array>
@@ -90,6 +95,12 @@ struct ChatSettings {
     bool hide_senders = false;
     std::string senders;               // player names, one per line or comma separated
     bool also_in_game = true;          // hide in the game's own chat as well
+    // Sound
+    bool whisper_sound_on = true;      // play a sound on an incoming private message
+    int whisper_sound = 0;             // 0 uh-oh, 1 ao, 2 chime
+    int party_sound = 0;               // group chats: 0 off, 1 uh-oh, 2 ao, 3 chime
+    int guild_sound = 0;
+    int alliance_sound = 0;
 };
 
 struct SocialNetworkSettings {
@@ -639,6 +650,21 @@ private:
             swallow_enter_char_ = true;
             return true;
         }
+        // Shift+1..6 switch to Local, Party, Guild, Alliance, Trade, News; Backspace jumps to the
+        // topmost chat with unread messages. Neither focuses the input line, game keys keep working.
+        if (message == WM_KEYDOWN && window_visible_ && !settings_.compact && !GW::Chat::GetIsTyping() && !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+            if (wparam >= '1' && wparam <= '6' && (GetKeyState(VK_SHIFT) & 0x8000)) {
+                const int index = static_cast<int>(wparam - '1');
+                if (index < static_cast<int>(groups_.size())) {
+                    OpenChat(index);
+                    focus_input_ = false;
+                    return true;
+                }
+            }
+            else if (wparam == VK_BACK && !(GetKeyState(VK_SHIFT) & 0x8000)) {
+                if (OpenFirstUnread()) return true;
+            }
+        }
         if (message == WM_CHAR && wparam == '\r' && swallow_enter_char_) {
             swallow_enter_char_ = false;
             return true;
@@ -647,6 +673,33 @@ private:
     }
 
     bool swallow_enter_char_ = false;
+
+    // Opens the topmost chat of the list with unread messages (group chats first, then private
+    // chats by recency, as drawn). Returns whether there was one.
+    bool OpenFirstUnread()
+    {
+        int group = -1;
+        int priv = -1;
+        {
+            std::scoped_lock lock(chat_mutex_);
+            for (int i = 0; i < static_cast<int>(groups_.size()); ++i) {
+                if (groups_[i].unread > 0) { group = i; break; }
+            }
+            if (group < 0) {
+                int64_t newest = -1;
+                for (int i = 0; i < static_cast<int>(private_.size()); ++i) {
+                    const PrivateChat& c = private_[i];
+                    if (c.unread <= 0 || c.messages.empty()) continue;
+                    if (c.messages.back().time > newest) { newest = c.messages.back().time; priv = i; }
+                }
+            }
+        }
+        if (group >= 0) OpenChat(group);
+        else if (priv >= 0) OpenPrivate(priv);
+        else return false;
+        focus_input_ = false;
+        return true;
+    }
 
     // Chat filter state: lists and recent lines are used on the game thread and rebuilt from the settings.
     std::mutex filter_mutex_;
@@ -716,6 +769,34 @@ private:
         ChatSettings& s = settings_.chat;
         bool c = false;
         bool lists = false;
+
+        ImGui::SeparatorText(TR("Sound"));
+        c |= ImGui::Checkbox(TR("Sound on private message"), &s.whisper_sound_on);
+        ImGui::BeginDisabled(!s.whisper_sound_on);
+        {
+            const char* names[] = {TR("Uh-oh"), TR("Ao"), TR("Chime")};
+            ImGui::SetNextItemWidth(160 * ImGui::GetFontSize() / ui::kFontSize);
+            if (ImGui::Combo("##whispersound", &s.whisper_sound, names, 3)) {
+                c = true;
+                PlayWhisperSound(s.whisper_sound);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(TR("Play"))) PlayWhisperSound(s.whisper_sound);
+        }
+        ImGui::EndDisabled();
+        const auto channel_sound = [&](const char* label, const char* id, int* value) {
+            const char* names[] = {TR("Off"), TR("Uh-oh"), TR("Ao"), TR("Chime")};
+            ImGui::SetNextItemWidth(160 * ImGui::GetFontSize() / ui::kFontSize);
+            if (ImGui::Combo(id, value, names, 4)) {
+                c = true;
+                if (*value > 0) PlayWhisperSound(*value - 1);
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(label);
+        };
+        channel_sound(TR("Party chat"), "##partysound", &s.party_sound);
+        channel_sound(TR("Guild chat"), "##guildsound", &s.guild_sound);
+        channel_sound(TR("Alliance chat"), "##alliancesound", &s.alliance_sound);
 
         ImGui::SeparatorText(TR("Timestamps"));
         c |= ImGui::Checkbox(TR("Show timestamps"), &s.show_timestamps);
@@ -799,6 +880,23 @@ private:
         default:
             break;
         }
+        // Reply to a whisper ("<name> is not online"): belongs to that private chat, not to Local.
+        if (!pending_whisper_.empty() && std::chrono::steady_clock::now() - pending_whisper_time_ < std::chrono::seconds(5)
+            && channel == GW::Chat::CHANNEL_ALL && std::wstring_view(message).find(pending_whisper_) != std::wstring_view::npos
+            && chat_line::Parse(message).sender.empty()) {
+            ChatEntry e;
+            e.encoded = message;
+            e.time = static_cast<int64_t>(std::time(nullptr));
+            std::scoped_lock lock(chat_mutex_);
+            EnsureAccountLocked();
+            const int pi = FindOrAddPrivateLocked(pending_whisper_);
+            PrivateChat& chat = private_[pi];
+            chat.messages.push_back(std::move(e));
+            while (chat.messages.size() > kMaxMessages) chat.messages.pop_front();
+            MarkDirtyLocked();
+            pending_whisper_.clear();
+            return;
+        }
         const auto it = std::ranges::find_if(groups_, [channel](const GroupChat& g) { return g.channel == channel; });
         if (it == groups_.end()) return;
         const auto parsed = chat_line::Parse(message);
@@ -841,6 +939,13 @@ private:
         const bool reading = window_visible_ && open_chat_ == index;
         if (!it->messages.back().own && !reading) ++it->unread;
         if (PersistedChannel(it->channel)) MarkDirtyLocked();
+        if (!it->messages.back().own && !announcement && !news) {
+            const ChatSettings& cs = settings_.chat;
+            const int sound = channel == GW::Chat::CHANNEL_GROUP ? cs.party_sound
+                            : channel == GW::Chat::CHANNEL_GUILD ? cs.guild_sound
+                            : channel == GW::Chat::CHANNEL_ALLIANCE ? cs.alliance_sound : 0;
+            if (sound > 0) PlayWhisperSound(sound - 1);
+        }
     }
 
     // ---- private chats -------------------------------------------------------------------
@@ -849,6 +954,10 @@ private:
     void OnWhisper(std::wstring name, std::wstring_view message, bool own)
     {
         if (name.empty()) return;
+        if (own) {
+            pending_whisper_ = name;
+            pending_whisper_time_ = std::chrono::steady_clock::now();
+        }
         // Plain text normally; an encoded literal (0x107 ... 0x1) is unwrapped.
         const bool encoded = !message.empty() && message[0] >= 0x100 && message[0] < 0x110;
         const std::wstring body = encoded ? chat_line::Literal(message) : std::wstring(message);
@@ -859,6 +968,20 @@ private:
         e.text = text::Narrow(body);
         e.time = static_cast<int64_t>(std::time(nullptr));
 
+        // The game echoes a sent whisper back as a received one from the recipient: that echo is
+        // not a new message, drop it (only once per sent line, shortly after sending).
+        const auto now = std::chrono::steady_clock::now();
+        if (own) {
+            echo_name_ = name;
+            echo_text_ = e.text;
+            echo_time_ = now;
+        }
+        else if (!echo_text_.empty() && now - echo_time_ < std::chrono::seconds(5) && SameName(echo_name_, name)
+                 && echo_text_ == e.text) {
+            echo_text_.clear();
+            return;
+        }
+
         std::scoped_lock lock(chat_mutex_);
         EnsureAccountLocked();
         const int index = FindOrAddPrivateLocked(name);
@@ -868,6 +991,58 @@ private:
         const bool reading = window_visible_ && open_private_ == index;
         if (!own && !reading) ++chat.unread;
         MarkDirtyLocked();
+        // Incoming private message: audible notification.
+        if (!own && settings_.chat.whisper_sound_on) PlayWhisperSound(settings_.chat.whisper_sound);
+    }
+
+    // Notification sounds, synthesized in memory (16-bit mono PCM) and played asynchronously.
+    // 0: ICQ-style "uh-oh" (two descending tones), 1: "ao" (rising then falling, with vibrato), 2: soft chime.
+    static void PlayWhisperSound(int which)
+    {
+        which = std::clamp(which, 0, 2);
+        static const std::array<std::vector<unsigned char>, 3> wavs = [] {
+            constexpr int kRate = 22050;
+            std::array<std::vector<unsigned char>, 3> result;
+            for (int v = 0; v < 3; ++v) {
+                std::vector<short> pcm;
+                // Pitch glide f0 -> f1 over `sec`; `vibrato` Hz-deviation at 9 Hz; `harm` adds the octave.
+                auto tone = [&](double f0, double f1, double sec, double vibrato = 0, double harm = 0, double peak = 0.5) {
+                    const int n = static_cast<int>(sec * kRate);
+                    double phase = 0;
+                    for (int i = 0; i < n; ++i) {
+                        const double t = static_cast<double>(i) / n;
+                        double f = f0 + (f1 - f0) * t;
+                        if (vibrato > 0) f += vibrato * std::sin(6.28318530717959 * 9.0 * t * sec);
+                        phase += 6.28318530717959 * f / kRate;
+                        const double env = std::min({1.0, t * 12.0, (1.0 - t) * 6.0});
+                        pcm.push_back(static_cast<short>((std::sin(phase) + harm * std::sin(2 * phase)) * env * peak * 18000 / (1 + harm)));
+                    }
+                };
+                auto silence = [&](double sec) { pcm.insert(pcm.end(), static_cast<size_t>(sec * kRate), 0); };
+                if (v == 0) {
+                    tone(660, 640, 0.13);  // "uh"
+                    silence(0.04);
+                    tone(500, 420, 0.22);  // "oh"
+                } else if (v == 1) {
+                    tone(330, 560, 0.12, 12, 0.5);  // "a" rising
+                    tone(560, 300, 0.26, 18, 0.5);  // "o" falling
+                } else {
+                    tone(880, 880, 0.10, 0, 0.3);
+                    tone(1320, 1320, 0.28, 0, 0.3);
+                }
+                const uint32_t data = static_cast<uint32_t>(pcm.size() * 2);
+                std::vector<unsigned char>& out = result[v];
+                auto put32 = [&](uint32_t x) { for (int i = 0; i < 4; ++i) out.push_back(static_cast<unsigned char>(x >> (8 * i))); };
+                auto put16 = [&](uint16_t x) { for (int i = 0; i < 2; ++i) out.push_back(static_cast<unsigned char>(x >> (8 * i))); };
+                auto tag = [&](const char* t) { out.insert(out.end(), t, t + 4); };
+                tag("RIFF"); put32(36 + data); tag("WAVE"); tag("fmt "); put32(16);
+                put16(1); put16(1); put32(kRate); put32(kRate * 2); put16(2); put16(16);
+                tag("data"); put32(data);
+                for (short smp : pcm) put16(static_cast<uint16_t>(smp));
+            }
+            return result;
+        }();
+        PlaySoundA(reinterpret_cast<LPCSTR>(wavs[which].data()), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 
     int FindOrAddPrivateLocked(const std::wstring& name)
@@ -1081,7 +1256,7 @@ private:
         const float dot = 8 * f_;
         const float pill_w = ImGui::CalcTextSize(status).x + dot + style.FramePadding.x * 3;
         ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - icon - pill_w - icon - icon - icon - icon - icon - style.ItemSpacing.x * 6));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - icon - pill_w - icon - icon - icon - icon - icon - icon - icon - style.ItemSpacing.x * 8));
         if (ui::IconButton("##quickcmds", "chat", icon, TR("Chat commands"), ImGui::IsPopupOpen("##quickcmdspopup"))) ImGui::OpenPopup("##quickcmdspopup");
         DrawQuickCommands();
         ImGui::SameLine();
@@ -1120,6 +1295,18 @@ private:
         if (ui::IconButton("##addfriend", "user-plus", icon, add_tip.c_str(), !target.empty(), ui::color::Accent)) {
             if (!target.empty()) AddFriend(target);
             else OpenNamePopup(NamePopup::AddFriend, search_);
+        }
+        ImGui::SameLine();
+        const std::string invite_tip = target.empty() ? std::string(TR("Invite to party (target a player to invite them directly)")) : TRF("Invite {} to party", target);
+        if (ui::IconButton("##invitetarget", "users", icon, invite_tip.c_str(), !target.empty(), ui::color::Accent)) {
+            if (!target.empty()) InvitePlayer(text::Widen(target), target);
+            else OpenNamePopup(NamePopup::Invite, search_);
+        }
+        ImGui::SameLine();
+        const std::string trade_tip = target.empty() ? std::string(TR("Trade (target a player to trade with them directly)")) : TRF("Trade with {}", target);
+        if (ui::IconButton("##tradetarget", "trade", icon, trade_tip.c_str(), !target.empty(), ui::color::Accent)) {
+            if (!target.empty()) TradeWithPlayer(target);
+            else OpenNamePopup(NamePopup::Trade, search_);
         }
         ImGui::SameLine();
         DrawMinimizeButton(icon);
@@ -2113,7 +2300,7 @@ private:
             chat_input_.clear();
             scroll_to_bottom_ = true;
         }
-        if (enter) focus_input_ = true;  // keep typing after Enter, like a messenger
+        // No refocus after sending: ImGui drops the focus on Enter, so game keys (W to walk) work again; Enter focuses it again.
     }
 
     // ---- bottom bar ------------------------------------------------------------------------
@@ -2159,7 +2346,7 @@ private:
 
     // ---- popups ----------------------------------------------------------------------------
 
-    enum class NamePopup { None, AddFriend, Ignore, Whisper };
+    enum class NamePopup { None, AddFriend, Ignore, Whisper, Invite, Trade };
 
     void OpenNamePopup(NamePopup kind, const std::string& prefill)
     {
@@ -2186,14 +2373,16 @@ private:
     {
         const bool ignore = name_popup_ == NamePopup::Ignore;
         const bool whisper = name_popup_ == NamePopup::Whisper;
-        const char* title = ignore ? TR("Ignore player##name") : whisper ? TR("Send message##name") : TR("Add friend##name");
+        const bool invite = name_popup_ == NamePopup::Invite;
+        const bool trade = name_popup_ == NamePopup::Trade;
+        const char* title = ignore ? TR("Ignore player##name") : whisper ? TR("Send message##name") : invite ? TR("Invite to party##name") : trade ? TR("Trade##name") : TR("Add friend##name");
         if (open_name_popup_) {
             ImGui::OpenPopup(title);
             open_name_popup_ = false;
             focus_name_ = true;
         }
         if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-        ui::TextSecondary("%s", ignore ? TR("Character name of the player to ignore:") : whisper ? TR("Character name of the player to write to:") : TR("Character name of your new friend:"));
+        ui::TextSecondary("%s", ignore ? TR("Character name of the player to ignore:") : whisper ? TR("Character name of the player to write to:") : invite ? TR("Character name of the player to invite:") : trade ? TR("Character name of the player to trade with:") : TR("Character name of your new friend:"));
         if (focus_name_) {
             ImGui::SetKeyboardFocusHere();
             focus_name_ = false;
@@ -2205,9 +2394,11 @@ private:
         name_input_ = buf;
         const auto name = std::string(text::Trim(name_input_));
         ImGui::Spacing();
-        if (ui::PrimaryButton(ignore ? TR("Ignore") : whisper ? TR("Write") : TR("Add"), ignore ? "ban" : whisper ? "send" : "user-plus", ImVec2(0, 0), !name.empty()) || (enter && !name.empty())) {
+        if (ui::PrimaryButton(ignore ? TR("Ignore") : whisper ? TR("Write") : invite ? TR("Invite") : trade ? TR("Trade") : TR("Add"), ignore ? "ban" : whisper ? "send" : invite ? "users" : trade ? "trade" : "user-plus", ImVec2(0, 0), !name.empty()) || (enter && !name.empty())) {
             if (ignore) IgnorePlayer(name);
             else if (whisper) OpenPrivateWith(text::Widen(name));
+            else if (invite) InvitePlayer(text::Widen(name), name);
+            else if (trade) TradeWithPlayer(name);
             else AddFriend(name);
             ImGui::CloseCurrentPopup();
         }
@@ -2242,6 +2433,28 @@ private:
         }
         GW::GameThread::Enqueue([name] { GW::PartyMgr::InvitePlayer(name.c_str()); });
         sdk::Toast(sdk::LogLevel::Info, TRF("Invited {} to your party", name_utf8));
+    }
+
+    // Opens the trade window with a player standing near you (the game only trades with nearby players).
+    static void TradeWithPlayer(const std::string& name)
+    {
+        if (name.empty()) return;
+        const std::wstring wide = text::Widen(name);
+        GW::GameThread::Enqueue([wide, name] {
+            const GW::AgentArray* agents = GW::Agents::GetAgentArray();
+            if (agents) {
+                for (const GW::Agent* a : *agents) {
+                    const GW::AgentLiving* l = a ? a->GetAsAgentLiving() : nullptr;
+                    if (!l || !l->IsPlayer() || l->agent_id == GW::Agents::GetControlledCharacterId()) continue;
+                    const wchar_t* n = GW::PlayerMgr::GetPlayerName(l->login_number);
+                    if (n && _wcsicmp(n, wide.c_str()) == 0) {
+                        GW::Trade::OpenTradeWindow(l->agent_id);
+                        return;
+                    }
+                }
+            }
+            sdk::Toast(sdk::LogLevel::Warn, TRF("{} is not nearby, so you cannot trade.", name));
+        });
     }
 
     static void Remove(const Contact& c)
@@ -2303,6 +2516,11 @@ private:
     // replaced as a whole when the account changes).
     std::vector<PrivateChat> private_;
     GW::HookEntry whisper_entry_;
+    std::wstring pending_whisper_;  // last whisper recipient (game thread), to catch "not online" replies
+    std::chrono::steady_clock::time_point pending_whisper_time_;
+    std::wstring echo_name_;  // last own whisper (game thread), to drop the game's echo of it
+    std::string echo_text_;
+    std::chrono::steady_clock::time_point echo_time_;
     std::atomic<int> open_private_{-1};
     std::wstring account_;  // whose chats are loaded
     bool dirty_ = false;

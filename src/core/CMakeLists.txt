@@ -26,6 +26,7 @@
     src/modules/HeroBoard.cpp
     src/game/Randomizer.cpp
     src/modules/Hotkeys.cpp
+    src/modules/ActionBar.cpp
     src/modules/Alcohol.cpp
     src/modules/ObjectiveTimer.cpp
     src/modules/Latency.cpp
@@ -34,7 +35,6 @@
     src/modules/SkillMonitor.cpp
     src/modules/Vanquish.cpp
     src/modules/Damage.cpp
-    src/modules/PartyStatistics.cpp
     src/modules/DailyQuests.cpp
     src/modules/ChatCommands.cpp
     src/modules/Minimap.cpp
@@ -53,8 +53,8 @@
     src/modules/CutSkip.cpp
     src/modules/PartyWindowCompact.cpp
     src/modules/UiStorage.cpp
-    src/modules/History.cpp
     src/modules/HallOfMonuments.cpp
+    src/modules/ItemCollector.cpp
     src/modules/healpad/Healpad.cpp
     src/modules/healpad/KeySender.cpp
     src/modules/healpad/Party.cpp

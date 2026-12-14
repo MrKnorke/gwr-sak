@@ -1,14 +1,19 @@
 #include "BuiltinModules.h"
+#include "EasyQuestHistory.h"
 #include "EasyQuestLogic.h"
+#include "QuestWikiData.h"
 #include "TravelApi.h"
 #include "WorldMarkersApi.h"
 
 #include "GameText.h"
 #include "MapGeometry.h"
 #include "QuestRoute.h"
+#include "WikiCache.h"
+#include "WikiImages.h"
 
 #include <gwr/sdk/ModuleBase.h>
 #include <gwr/sdk/Widget.h>
+#include <gwr/ui/Widgets.h>
 #include <gwr/ui/Theme.h>
 
 #include <GWCA/Constants/Constants.h>
@@ -31,12 +36,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <deque>
 #include <format>
 #include <future>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -222,6 +229,7 @@ struct EasyQuestSettings {
     bool buff_givers = true;     // bounty and blessing givers first (see BuffKind)
     std::vector<KnownGiver> givers;  // NPCs that offered you a blessing, by map and place
     bool mission_guide = true;
+    int history_filter = -1;  // history tab: -1 = all, else a history Kind
     bool guide_markers = true;   // your world map markers instead of quests, while any is open
     std::vector<MapOrigin> origins;  // areas visited with easyQuest, to place markers on other maps
     std::vector<MissionGuide> missions;
@@ -343,22 +351,28 @@ public:
     void __cdecl Terminate() override
     {
         GW::UI::RemoveUIMessageCallback(&dialog_entry_);
+        history_.Terminate();
         world_markers::SetNext(0);
         if (job_.valid()) job_.wait();
         if (goal_job_.valid()) goal_job_.wait();
+        wiki_.Join();
     }
+
+    void __cdecl Update(float dt) override { history_.Update(dt); }
 
     void __cdecl Draw(bool* visible) override
     {
         Tick();
         if (settings_.show_navi) DrawNavi();
-        if (!*visible) return;
-        ImGui::SetNextWindowSize(ImVec2(480, 340), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin(TR("easyQuest##gwr"), visible)) {
-            if (in_mission_) DrawMissionWindow();
-            else DrawWindow();
+        // The quest map window is independent: it stays open when the main window is closed.
+        if (*visible) {
+            ImGui::SetNextWindowSize(ImVec2(960, 560), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin(TR("easyQuest##gwr"), visible)) DrawWindow();
+            ImGui::End();
+            // A double click that travels to a quest closes the window: you are on your way.
+            if (std::exchange(close_window_, false)) *visible = false;
         }
-        ImGui::End();
+        DrawMapWindow();
     }
 
     void __cdecl DrawSettings() override
@@ -416,6 +430,9 @@ public:
             if (ImGui::Button(TR("Cancel"))) ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
+
+        ImGui::SeparatorText(TR("History"));
+        history_.DrawSettings();
 
         ImGui::SeparatorText(TR("Areas"));
         ImGui::TextDisabled(TR("%zu areas remembered for placing quest markers on other maps."), settings_.origins.size());
@@ -558,6 +575,7 @@ private:
 
     void __cdecl Initialize() override
     {
+        history_.Initialize();
         for (const auto msg : {GW::UI::UIMessage::kDialogBody, GW::UI::UIMessage::kDialogButton}) {
             GW::UI::RegisterUIMessageCallback(&dialog_entry_, msg, [this](GW::HookStatus*, GW::UI::UIMessage m, void* wparam, void*) {
                 OnDialog(m, wparam);
@@ -1533,7 +1551,420 @@ private:
         return "?";
     }
 
-    void DrawWindow()
+    // --- Quest overview -----------------------------------------------------------------------------
+
+    enum Tab : int { kTabProphecies, kTabFactions, kTabNightfall, kTabEotn, kTabGeneral, kQuestTabs };
+
+    struct OverviewRow {
+        uint32_t id = 0;
+        std::string name;
+        const quest_wiki_data::QuestPage* wiki = nullptr;  // the quest's wiki page, once its name is known
+        uint32_t map = 0;     // where the current step is (else where the quest was given)
+        uint32_t region = 0;  // GW::Region of that map
+        int tab = kTabGeneral;
+        bool primary = false;
+        bool completed = false;
+    };
+
+    static const char* TabName(int tab)
+    {
+        switch (tab) {
+        case kTabProphecies: return TR("Prophecies");
+        case kTabFactions: return TR("Factions");
+        case kTabNightfall: return TR("Nightfall");
+        case kTabEotn: return TR("Eye of the North");
+        default: return TR("General");
+        }
+    }
+
+    static const char* RegionName(uint32_t region)
+    {
+        switch (region) {
+        case GW::Region_Presearing: return TR("Pre-Searing");
+        case GW::Region_Ascalon: return TR("Ascalon");
+        case GW::Region_NorthernShiverpeaks: return TR("Northern Shiverpeaks");
+        case GW::Region_Kryta: return TR("Kryta");
+        case GW::Region_Maguuma: return TR("Maguuma Jungle");
+        case GW::Region_CrystalDesert: return TR("Crystal Desert");
+        case GW::Region_FissureOfWoe: return TR("Fissure of Woe");
+        case GW::Region_ShingJea: return TR("Shing Jea Island");
+        case GW::Region_Kaineng: return TR("Kaineng City");
+        case GW::Region_Kurzick: return TR("Echovald Forest");
+        case GW::Region_Luxon: return TR("Jade Sea");
+        case GW::Region_Istan: return TR("Istan");
+        case GW::Region_Kourna: return TR("Kourna");
+        case GW::Region_Vaabi: return TR("Vabbi");
+        case GW::Region_Desolation: return TR("The Desolation");
+        case GW::Region_DomainOfAnguish: return TR("Domain of Anguish");
+        case GW::Region_TarnishedCoast: return TR("Tarnished Coast");
+        case GW::Region_DepthsOfTyria: return TR("Depths of Tyria");
+        case GW::Region_FarShiverpeaks: return TR("Far Shiverpeaks");
+        case GW::Region_CharrHomelands: return TR("Charr Homelands");
+        case GW::Region_BattleIslands: return TR("Battle Isles");
+        default: return TR("Other regions");
+        }
+    }
+
+    // The order of a campaign's regions on its tab; regions not listed follow in game order.
+    static std::span<const uint32_t> RegionOrder(int tab)
+    {
+        static constexpr uint32_t kP[] = {GW::Region_Presearing, GW::Region_Ascalon, GW::Region_NorthernShiverpeaks, GW::Region_Kryta,
+                                          GW::Region_Maguuma, GW::Region_CrystalDesert};
+        static constexpr uint32_t kF[] = {GW::Region_ShingJea, GW::Region_Kaineng, GW::Region_Kurzick, GW::Region_Luxon};
+        static constexpr uint32_t kN[] = {GW::Region_Istan, GW::Region_Kourna, GW::Region_Vaabi, GW::Region_Desolation};
+        static constexpr uint32_t kE[] = {GW::Region_DepthsOfTyria, GW::Region_FarShiverpeaks, GW::Region_CharrHomelands,
+                                          GW::Region_TarnishedCoast, GW::Region_BattleIslands};
+        switch (tab) {
+        case kTabProphecies: return kP;
+        case kTabFactions: return kF;
+        case kTabNightfall: return kN;
+        case kTabEotn: return kE;
+        default: return {};
+        }
+    }
+
+    static std::string Lower(std::string_view s)
+    {
+        std::string out(s);
+        std::ranges::transform(out, out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return out;
+    }
+
+    // The quest's page in the wiki data: by its English name (variants of one name, such as the
+    // profession versions of a quest, by the id), else by the id alone.
+    static const quest_wiki_data::QuestPage* WikiPageOf(uint32_t id, const std::string& english)
+    {
+        using quest_wiki_data::kQuestPages;
+        static const auto by_name = [] {
+            std::unordered_map<std::string, std::vector<const quest_wiki_data::QuestPage*>> m;
+            for (const auto& p : kQuestPages) m[Lower(p.name)].push_back(&p);
+            return m;
+        }();
+        if (!english.empty()) {
+            if (const auto it = by_name.find(Lower(english)); it != by_name.end()) {
+                const auto same_id = std::ranges::find_if(it->second, [&](const auto* p) { return p->id == id; });
+                return same_id != it->second.end() ? *same_id : it->second.front();
+            }
+        }
+        const auto it = std::ranges::find_if(kQuestPages, [&](const auto& p) { return p.id == id; });
+        return it != std::end(kQuestPages) ? &*it : nullptr;
+    }
+
+    static std::vector<std::string> MapFiles(const quest_wiki_data::QuestPage& page)
+    {
+        std::vector<std::string> out;
+        std::string_view rest = page.maps;
+        while (!rest.empty()) {
+            const auto bar = rest.find('|');
+            out.emplace_back(rest.substr(0, bar));
+            rest = bar == std::string_view::npos ? std::string_view{} : rest.substr(bar + 1);
+        }
+        return out;
+    }
+
+    // A wiki picture scaled to fit `max` (aspect kept); a placeholder while it loads.
+    static void DrawWikiPicture(const std::string& file, ImVec2 max)
+    {
+        const ImTextureID tex = wiki_images::Texture(file);
+        const ImVec2 size = wiki_images::Size(file);
+        if (!tex || size.x <= 0 || size.y <= 0) {
+            ImGui::TextDisabled("%s", wiki_images::Failed(file) ? TR("The map could not be loaded.") : TR("Loading the map..."));
+            return;
+        }
+        const float k = std::min({max.x / size.x, max.y / size.y, 1.0f});
+        ImGui::Image(ImTextureRef(tex), ImVec2(size.x * k, size.y * k));
+    }
+
+    // The window with a quest's route maps from the wiki (several: one tab each).
+    void DrawMapWindow()
+    {
+        if (!map_quest_) return;
+        const auto files = MapFiles(*map_quest_);
+        bool open = true;
+        // The window fits the picture: drawn at its own size, at most 85% of the screen.
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const ImVec2 max(std::max(200.0f, display.x * 0.85f), std::max(150.0f, display.y * 0.85f - 80.0f));
+        if (ImGui::Begin(std::format("{}: {}###eqmap", TR("Quest map"), map_quest_->name).c_str(), &open,
+                         ImGuiWindowFlags_AlwaysAutoResize)) {
+            if (ui::WikiButton()) wiki_cache::Open(map_quest_->page);
+            if (files.size() > 1 && ImGui::BeginTabBar("##maps")) {
+                for (size_t i = 0; i < files.size(); ++i) {
+                    if (ImGui::BeginTabItem(std::format("{} {}###m{}", TR("Map"), i + 1, i).c_str())) {
+                        DrawWikiPicture(files[i], max);
+                        ImGui::EndTabItem();
+                    }
+                }
+                ImGui::EndTabBar();
+            }
+            else if (!files.empty()) {
+                DrawWikiPicture(files.front(), max);
+            }
+        }
+        ImGui::End();
+        if (!open) map_quest_ = nullptr;
+    }
+
+    // A quest belongs to the campaign of the map it takes place on (else the map it was given on).
+    // Zaishen quests, events and anything from the core or bonus areas are "general".
+    static OverviewRow RowOf(const GW::Quest& q)
+    {
+        OverviewRow r;
+        r.id = static_cast<uint32_t>(q.quest_id);
+        if (q.name) r.name = game_text::Decode(q.name);
+        if (r.name.empty()) r.name = TRF("Quest {}", r.id);
+        r.wiki = WikiPageOf(r.id, q.name ? game_text::Decode(q.name, game_text::kEnglish) : std::string());
+        r.primary = (q.log_state & 0x20) != 0;
+        r.completed = (q.log_state & 0x2) != 0;
+        const uint32_t to = static_cast<uint32_t>(q.map_to), from = static_cast<uint32_t>(q.map_from);
+        r.map = to ? to : from;
+        const auto* info = r.map ? GW::Map::GetMapInfo(static_cast<GW::Constants::MapID>(r.map)) : nullptr;
+        if (!info && from) {
+            r.map = from;
+            info = GW::Map::GetMapInfo(static_cast<GW::Constants::MapID>(from));
+        }
+        if (!info || r.name.find("Zaishen") != std::string::npos) return r;
+        r.region = static_cast<uint32_t>(info->region);
+        switch (info->campaign) {
+        case GW::Constants::Campaign::Prophecies: r.tab = kTabProphecies; break;
+        case GW::Constants::Campaign::Factions: r.tab = kTabFactions; break;
+        case GW::Constants::Campaign::Nightfall: r.tab = kTabNightfall; break;
+        case GW::Constants::Campaign::EyeOfTheNorth: r.tab = kTabEotn; break;
+        default: break;
+        }
+        return r;
+    }
+
+    // One tab of the log: regions (Istan, Kourna, ...) with their maps and the quests on them.
+    // The main quest is orange, every other quest green.
+    void DrawQuestTab(const std::vector<const OverviewRow*>& rows, int tab, const std::unordered_map<uint32_t, size_t>& route_pos)
+    {
+        if (rows.empty()) {
+            ImGui::TextDisabled("%s", TR("No quests of this campaign in your quest log."));
+            return;
+        }
+        const auto order = RegionOrder(tab);
+        const auto rank = [&](uint32_t region) {
+            const auto it = std::ranges::find(order, region);
+            return it != order.end() ? static_cast<uint32_t>(it - order.begin()) : 1000 + region;
+        };
+        std::map<uint32_t, std::map<std::string, std::vector<const OverviewRow*>>> grouped;  // rank -> map name -> quests
+        for (const auto* r : rows) {
+            const auto& map_name = game_text::MapName(r->map);
+            grouped[rank(r->region)][map_name.empty() ? std::string("?") : map_name].push_back(r);
+        }
+        const auto active = static_cast<uint32_t>(GW::QuestMgr::GetActiveQuestId());
+        constexpr ImVec4 kMain(1.0f, 0.55f, 0.1f, 1.0f);
+        const ImVec4 kSide = ImGui::ColorConvertU32ToFloat4(ui::color::Success);
+        for (auto& [_, maps] : grouped) {
+            const uint32_t region = maps.begin()->second.front()->region;
+            size_t count = 0;
+            for (const auto& [m, quests] : maps) count += quests.size();
+            if (!ImGui::CollapsingHeader(TRF("{} ({})###eqregion{}_{}", RegionName(region), count, tab, region).c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
+            ImGui::PushID(static_cast<int>(region));
+            constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+            if (ImGui::BeginTable("quests", 5, flags)) {
+                ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed);
+                ImGui::TableSetupColumn(TR("Quest"), ImGuiTableColumnFlags_WidthStretch, 4.0f);
+                ImGui::TableSetupColumn(TR("Wiki"), ImGuiTableColumnFlags_WidthFixed);
+                ImGui::TableSetupColumn(TR("Way"), ImGuiTableColumnFlags_WidthFixed);
+                ImGui::TableSetupColumn(TR("Time"), ImGuiTableColumnFlags_WidthFixed);
+                for (auto& [map_name, quests] : maps) {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ui::color::AccentSoft);
+                    ImGui::TableNextColumn();
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", map_name.c_str());
+                    std::ranges::stable_sort(quests, [](const OverviewRow* a, const OverviewRow* b) { return a->primary && !b->primary; });
+                    for (const auto* r : quests) DrawQuestRow(*r, active, route_pos, r->primary ? kMain : kSide);
+                }
+                ImGui::EndTable();
+            }
+            ImGui::PopID();
+        }
+    }
+
+    void DrawQuestRow(const OverviewRow& r, uint32_t active, const std::unordered_map<uint32_t, size_t>& route_pos, const ImVec4& color)
+    {
+        const auto pos = route_pos.find(r.id);
+        const bool held = std::ranges::any_of(on_hold_, [&](const Stop& s) { return s.quest_id == r.id; });
+        ImGui::PushID(static_cast<int>(r.id));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        if (pos != route_pos.end()) ImGui::Text("%zu", pos->second + 1);
+        ImGui::TableNextColumn();
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        if (ImGui::Selectable(r.name.c_str(), r.id == active, ImGuiSelectableFlags_AllowOverlap)) Activate(r.id);
+        ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s\n%s", r.primary ? TR("Main quest: click to make it the active quest") : TR("Make this the active quest"),
+                              TR("Double-click (in an outpost): travel to the nearest outpost"));
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && travel_api::TravelToQuest(r.id)) close_window_ = true;
+        }
+        if (r.completed) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", TR("reward"));
+        }
+        ImGui::TableNextColumn();
+        if (r.wiki) {
+            if (ui::WikiButton()) wiki_cache::Open(r.wiki->page);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Open %s on the Guild Wars Wiki"), r.wiki->page);
+            if (r.wiki->maps[0]) {
+                ImGui::SameLine();
+                if (ImGui::SmallButton(TR("Map"))) map_quest_ = map_quest_ == r.wiki ? nullptr : r.wiki;
+                if (ImGui::BeginItemTooltip()) {
+                    DrawWikiPicture(MapFiles(*r.wiki).front(), ImVec2(320.0f, 320.0f));
+                    ImGui::TextDisabled("%s", TR("Click: show the map in its own window"));
+                    ImGui::EndTooltip();
+                }
+            }
+        }
+        ImGui::TableNextColumn();
+        if (pos != route_pos.end()) {
+            const auto& leg = legs_[pos->second];
+            const Stop& s = stops_[order_[pos->second] - 1];
+            if (leg.kind == eq::LegKind::Travel && s.outpost) {
+                if (ImGui::SmallButton(TR("Travel"))) travel_api::TravelToMap(s.map);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Travel to %s"), game_text::MapName(s.outpost).c_str());
+            }
+            else {
+                ImGui::TextDisabled("%s", LegText(leg.kind));
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(FormatTime(leg.seconds).c_str());
+        }
+        else if (held) {
+            if (ImGui::SmallButton(TR("Plan it again"))) {
+                std::erase_if(held_, [&](const Held& h) { return h.quest_id == r.id; });
+                Replan();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("On hold: the collector wants items you do not have yet"));
+        }
+        else {
+            ImGui::TextDisabled("%s", TR("no waypoint"));
+        }
+        ImGui::PopID();
+    }
+
+    // The tab bar spans the whole window (DrawOverview); below it each tab shows two columns with a
+    // draggable divider: the tab's content on the left, the mission and the active quest on the right.
+    template <typename F, typename R = std::nullptr_t>
+    void DrawSplit(F&& left_content, R right_content = nullptr)
+    {
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float bar = 6.0f;
+        const float gap = bar + spacing * 2.0f;
+        const float total = std::max(100.0f, ImGui::GetContentRegionAvail().x - gap);
+        const float minw = std::min(120.0f, total * 0.3f);
+        const float h = std::max(50.0f, ImGui::GetContentRegionAvail().y - ImGui::GetTextLineHeightWithSpacing() * 2.5f);
+        static float split_ratio = 0.5f;   // share of the width given to the left column
+        const float left = std::clamp(std::floor(total * split_ratio), minw, total - minw);
+        if (ImGui::BeginChild("##eqleft", ImVec2(left, h))) left_content();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::InvisibleButton("##eqsplit", ImVec2(bar, h));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (ImGui::IsItemActive()) {
+            split_ratio = std::clamp((left + ImGui::GetIO().MouseDelta.x) / total, minw / total, 1.0f - minw / total);
+        }
+        {
+            const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            const float cx = std::floor((a.x + b.x) * 0.5f);
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(cx, a.y), ImVec2(cx, b.y),
+                ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive : ImGui::IsItemHovered() ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator), 2.0f);
+        }
+        ImGui::SameLine();
+        if (ImGui::BeginChild("##eqright", ImVec2(0, h), ImGuiChildFlags_Borders)) {
+            if constexpr (!std::is_null_pointer_v<R>) {
+                right_content();
+            }
+            else {
+                if (in_mission_) {
+                    DrawMissionWindow();
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::Spacing();
+                }
+                DrawQuestDetails();
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    void DrawWindow() { DrawOverview(); }
+
+    // Quest log text as the game shows it: line breaks kept, colour and other tags dropped.
+    static std::string QuestText(const wchar_t* enc)
+    {
+        if (!enc || !*enc) return {};
+        const std::string& markup = game_text::DecodeMarkup(enc);
+        std::string out;
+        for (size_t i = 0; i < markup.size();) {
+            if (markup[i] != '<') {
+                out.push_back(markup[i++]);
+                continue;
+            }
+            const size_t end = markup.find('>', i);
+            if (end == std::string::npos) break;
+            const std::string tag = Lower(std::string_view(markup).substr(i + 1, end - i - 1));
+            if (tag.starts_with("br") || tag == "p" || tag == "/p") out.push_back('\n');
+            i = end + 1;
+        }
+        const size_t first = out.find_first_not_of(" \n\r\t");
+        if (first == std::string::npos) return {};
+        return out.substr(first, out.find_last_not_of(" \n\r\t") - first + 1);
+    }
+
+    // The right column: everything the quest log knows about the active quest, then its wiki maps.
+    void DrawQuestDetails()
+    {
+        GW::Quest* q = GW::QuestMgr::GetActiveQuest();
+        if (!q) {
+            ImGui::TextDisabled("%s", TR("No active quest: click a quest on the left to see it here."));
+            return;
+        }
+        const OverviewRow r = RowOf(*q);
+        // The game sends a quest's texts when asked; ask once per quest that has none yet.
+        if ((!q->objectives || !q->description) && info_requested_ != r.id && sdk::GameplayAllowed()) {
+            info_requested_ = r.id;
+            const uint32_t id = r.id;
+            GW::GameThread::Enqueue([id] { GW::QuestMgr::RequestQuestInfoId(static_cast<GW::Constants::QuestID>(id), false); });
+        }
+        constexpr ImVec4 kMain(1.0f, 0.55f, 0.1f, 1.0f);
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextColored(r.primary ? kMain : ImGui::ColorConvertU32ToFloat4(ui::color::Success), "%s", r.name.c_str());
+        if (r.completed) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", TR("reward"));
+        }
+        if (const std::string category = QuestText(q->location); !category.empty()) ImGui::TextDisabled("%s", category.c_str());
+        if (const std::string npc = QuestText(q->npc); !npc.empty()) ImGui::Text("%s: %s", TR("Given by"), npc.c_str());
+        const auto from = static_cast<uint32_t>(q->map_from), to = static_cast<uint32_t>(q->map_to);
+        if (from) ImGui::Text("%s: %s", TR("From map"), game_text::MapName(from).c_str());
+        if (to && to != from) ImGui::Text("%s: %s", TR("To map"), game_text::MapName(to).c_str());
+
+        const std::string objectives = QuestText(q->objectives);
+        const std::string description = QuestText(q->description);
+        ImGui::SeparatorText(TR("Objectives"));
+        if (objectives.empty()) ImGui::TextDisabled("%s", TR("Loading the quest text..."));
+        else ImGui::TextUnformatted(objectives.c_str());
+        if (!description.empty()) {
+            ImGui::SeparatorText(TR("Description"));
+            ImGui::TextUnformatted(description.c_str());
+        }
+        ImGui::PopTextWrapPos();
+
+        if (!r.wiki) return;
+        ImGui::SeparatorText(TR("Wiki"));
+        if (ui::WikiButton()) wiki_cache::Open(r.wiki->page);
+        if (!r.wiki->maps[0]) return;
+        for (const auto& file : MapFiles(*r.wiki)) {
+            DrawWikiPicture(file, ImVec2(ImGui::GetContentRegionAvail().x, 10000.0f));
+            if (ImGui::IsItemClicked()) map_quest_ = r.wiki;
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Click: show the map in its own window"));
+        }
+    }
+
+    void DrawOverview()
     {
         if (marker_mode_) {
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), TR("Your world map markers: %zu stops, nearest first, ~%s"),
@@ -1547,28 +1978,55 @@ private:
         }
         ImGui::SameLine();
         if (ImGui::SmallButton(TR("Plan again"))) Replan();
-        if (!order_.empty()) DrawRoute();
-        if (!on_hold_.empty()) {
-            ImGui::TextDisabled(TR("On hold: the collector wants items you do not have yet"));
-            for (const auto& s : on_hold_) {
-                ImGui::PushID(static_cast<int>(s.quest_id));
-                ImGui::BulletText("%s", StopName(s).c_str());
-                ImGui::SameLine();
-                if (ImGui::SmallButton(TR("Plan it again"))) {
-                    std::erase_if(held_, [&](const Held& h) { return h.quest_id == s.quest_id; });
-                    Replan();
-                }
-                ImGui::PopID();
+        if (marker_mode_ && !order_.empty()) DrawRoute(ImGui::GetTextLineHeightWithSpacing() * 8.0f);
+
+        std::vector<OverviewRow> rows;
+        if (const auto* log = GW::QuestMgr::GetQuestLog()) {
+            for (GW::Quest q : *log) rows.push_back(RowOf(q));
+        }
+        std::unordered_map<uint32_t, size_t> route_pos;
+        if (!marker_mode_) {
+            for (size_t k = 0; k < order_.size() && k < legs_.size(); ++k) {
+                if (const Stop& s = stops_[order_[k] - 1]; s.kind == StopKind::Quest) route_pos.emplace(s.quest_id, k);
             }
         }
-        if (!unmarked_.empty() && ImGui::CollapsingHeader(TRF("Without a waypoint ({})###unmarked", unmarked_.size()).c_str())) {
-            for (const auto& s : unmarked_) {
-                ImGui::BulletText("%s", StopName(s).c_str());
-                if (s.map) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("%s", game_text::MapName(s.map).c_str());
+        if (ImGui::BeginTabBar("##eqtabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
+            // A character in pre-Searing only has that one category, with the dailies below it.
+            const auto* here = GW::Map::GetMapInfo(GW::Map::GetMapID());
+            const bool pre = here && here->region == GW::Region_Presearing;
+            if (pre) {
+                std::vector<const OverviewRow*> mine;
+                for (const auto& r : rows) {
+                    if (r.region == GW::Region_Presearing) mine.push_back(&r);
+                }
+                if (ImGui::BeginTabItem(std::format("{} ({})###eqtab_pre", TR("Pre-Searing"), mine.size()).c_str())) {
+                    DrawSplit([&] {
+                        // Two categories: the region with its maps, then the dailies (Vanguard quests).
+                        DrawQuestTab(mine, kTabProphecies, route_pos);
+                        if (ImGui::CollapsingHeader("Dailies###eqpredailies", ImGuiTreeNodeFlags_DefaultOpen)) DrawPreSearingDailies();
+                    });
+                    ImGui::EndTabItem();
                 }
             }
+            for (int tab = 0; tab < kQuestTabs && !pre; ++tab) {
+                std::vector<const OverviewRow*> mine;
+                for (const auto& r : rows) {
+                    if (r.tab == tab) mine.push_back(&r);
+                }
+                if (ImGui::BeginTabItem(std::format("{} ({})###eqtab{}", TabName(tab), mine.size(), tab).c_str())) {
+                    DrawSplit([&] { DrawQuestTab(mine, tab, route_pos); });
+                    ImGui::EndTabItem();
+                }
+            }
+            if (!pre && ImGui::BeginTabItem(std::format("{}###eqtab_dailies", TR("Dailies")).c_str())) {
+                DrawSplit([&] { DrawDailyQuestsContent(false); }, [] { DrawDailyQuestsWiki(); });
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(std::format("{}###eqtab_history", TR("History")).c_str())) {
+                DrawSplit([&] { if (history_.DrawTab(settings_.history_filter)) RequestSave(); });
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
         ImGui::Spacing();
         if (marker_mode_) {
@@ -1582,12 +2040,12 @@ private:
         }
     }
 
-    void DrawRoute()
+    void DrawRoute(float height)
     {
         const auto active = static_cast<uint32_t>(GW::QuestMgr::GetActiveQuestId());
         constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp |
                                           ImGuiTableFlags_ScrollY;
-        if (!ImGui::BeginTable("route", 5, flags, ImVec2(0, -ImGui::GetTextLineHeightWithSpacing() * 2.5f))) return;
+        if (!ImGui::BeginTable("route", 5, flags, ImVec2(0, height))) return;
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed);
         ImGui::TableSetupColumn(marker_mode_ ? TR("Stop") : TR("Quest"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
@@ -1620,9 +2078,11 @@ private:
             }
             if (ImGui::IsItemHovered()) {
                 if (mark) ImGui::SetTooltip(TR("Your world map marker%s%s"), s.boss.empty() ? "" : TR("\nBoss: "), s.boss.c_str());
-                else ImGui::SetTooltip(s.kind == StopKind::Buff ? TR("Bounty or blessing: click to target")
-                                       : giver                  ? TR("Quest giver: click to target")
-                                                                : TR("Make this the active quest"));
+                else if (giver) ImGui::SetTooltip("%s", s.kind == StopKind::Buff ? TR("Bounty or blessing: click to target") : TR("Quest giver: click to target"));
+                else {
+                    ImGui::SetTooltip("%s\n%s", TR("Make this the active quest"), TR("Double-click (in an outpost): travel to the nearest outpost"));
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && travel_api::TravelToQuest(s.quest_id)) close_window_ = true;
+                }
             }
             if (s.completed) {
                 ImGui::SameLine();
@@ -1689,6 +2149,52 @@ private:
                 RequestSave();
             }
         }
+        DrawWalkthrough();
+    }
+
+    // The "Walkthrough" section of the mission's wiki page (English), with its sub-sections
+    // such as "Bonus" and "Hard mode".
+    void DrawWalkthrough()
+    {
+        const std::string& page = game_text::MapName(map_, game_text::kEnglish);
+        if (!ImGui::CollapsingHeader(TR("Walkthrough (Guild Wars Wiki)"), ImGuiTreeNodeFlags_DefaultOpen)) return;
+        if (page.empty()) {
+            ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki..."));
+            return;
+        }
+        const auto& lookup = wiki_.Get(page);
+        if (lookup.state == wiki_cache::State::Loading) {
+            ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki..."));
+            return;
+        }
+        if (lookup.state == wiki_cache::State::Failed || lookup.page.walkthrough.empty()) {
+            ImGui::TextDisabled("%s", lookup.state == wiki_cache::State::Failed ? TR("The walkthrough could not be loaded.")
+                                                                               : TR("The wiki page has no walkthrough."));
+            if (ui::WikiButton()) wiki_cache::Open(page);
+            return;
+        }
+        const float indent = ImGui::GetStyle().IndentSpacing;
+        ImGui::PushTextWrapPos(0.0f);
+        for (const auto& b : lookup.page.walkthrough) {
+            using Kind = wiki::TextBlock::Kind;
+            if (b.kind == Kind::Heading) {
+                const bool bonus = b.text.find("Bonus") != std::string::npos;
+                if (b.level <= 3) ImGui::Spacing();
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(bonus ? ui::color::Success : b.level <= 3 ? ui::color::Accent : ui::color::TextSecondary),
+                                   "%s", b.text.c_str());
+                continue;
+            }
+            const float x = indent * static_cast<float>(b.level + (b.kind == Kind::Bullet ? 1 : 0));
+            if (x > 0) ImGui::Indent(x);
+            if (b.kind == Kind::Bullet) {
+                ImGui::Bullet();
+                ImGui::SameLine();
+            }
+            ImGui::TextUnformatted(b.text.c_str());
+            if (x > 0) ImGui::Unindent(x);
+        }
+        ImGui::PopTextWrapPos();
+        if (ui::WikiButton()) wiki_cache::Open(page);
     }
 
     // Plan
@@ -1741,6 +2247,11 @@ private:
     std::vector<uint32_t> talked_;  // quest givers and buff givers you have been at on this map
     std::vector<world_markers::Marker> open_markers_;
     bool marker_mode_ = false;      // your markers are the route
+    QuestHistory history_;
+    const quest_wiki_data::QuestPage* map_quest_ = nullptr;  // the quest whose wiki map window is open
+    bool close_window_ = false;  // a double click set off to a quest: close the window after this frame
+    uint32_t info_requested_ = 0;  // the quest whose log texts were asked for last
+    wiki_cache::Cache wiki_;       // mission pages, for their walkthrough
     GW::HookEntry dialog_entry_;
     uint32_t dialog_agent_ = 0;  // whom the open dialog is with
 };

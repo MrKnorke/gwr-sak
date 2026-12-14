@@ -52,6 +52,21 @@ struct Collector {
 // The first <table> in the html, parsed.
 Table ParseTable(std::string_view html);
 
+// A piece of a prose section such as a mission's "Walkthrough", in page order.
+struct TextBlock {
+    enum class Kind { Heading, Text, Bullet };
+    Kind kind = Kind::Text;
+    // Heading: 3 for <h3>, 4 for <h4>, 5 for <h5> and the bold <dt> titles.
+    // Text and Bullet: how far it is indented (0 = not; 1 = a list inside a list or a <dd>).
+    int level = 0;
+    std::string text;
+
+    bool operator==(const TextBlock&) const = default;
+};
+
+// Headings, paragraphs and list items of a section's html (tables, pictures and edit links left out).
+std::vector<TextBlock> TextBlocks(std::string_view section_html);
+
 struct Page {
     std::vector<std::pair<std::string, std::string>> infobox;
     std::vector<Entry> skills_used;
@@ -60,11 +75,12 @@ struct Page {
     std::vector<std::pair<std::string, std::string>> armor;
     std::vector<std::string> notes;
     std::vector<Collector> collectors;
+    std::vector<TextBlock> walkthrough;  // a mission's "Walkthrough" section with its sub-sections (Bonus, Hard mode, ...)
 
     [[nodiscard]] bool Empty() const
     {
         return infobox.empty() && skills_used.empty() && skills_offered.empty() && items_dropped.empty() && armor.empty() && notes.empty() &&
-               collectors.empty();
+               collectors.empty() && walkthrough.empty();
     }
 };
 

@@ -11,6 +11,7 @@ bool Available();
 bool MasterEnabled();
 void SetMasterEnabled(bool enabled);
 void SetActive(const std::string& id, bool active);
+bool IsActive(const std::string& id);
 // (id, short name) of every consumable, in display order.
 std::vector<std::pair<std::string, std::string>> List();
 

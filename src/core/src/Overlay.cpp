@@ -10,6 +10,7 @@
 #include <imgui_impl_win32.h>
 
 #include <string>
+#include <utility>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
@@ -28,6 +29,21 @@ bool IsButtonUp(UINT m)
 {
     return m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP || m == WM_XBUTTONUP;
 }
+
+// Which button a press or release message is about (0 left, 1 right, 2 middle, 3 x); -1 for anything else.
+int ButtonIndex(UINT m)
+{
+    switch (m) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_LBUTTONUP: return 0;
+    case WM_RBUTTONDOWN: case WM_RBUTTONDBLCLK: case WM_RBUTTONUP: return 1;
+    case WM_MBUTTONDOWN: case WM_MBUTTONDBLCLK: case WM_MBUTTONUP: return 2;
+    case WM_XBUTTONDOWN: case WM_XBUTTONDBLCLK: case WM_XBUTTONUP: return 3;
+    default: return -1;
+    }
+}
+
+// Per button: ImGui took the last press, so the game never saw it and must not see its release either.
+bool g_swallowed_down[4] = {};
 
 bool IsKeyboardMessage(UINT m)
 {
@@ -130,8 +146,14 @@ bool HandleMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, bool g
         // While the game drags the camera (right button held in the world) ImGui must not see the mouse at all.
         if (game_owns_mouse) return false;
         FeedMouse(io, message, wparam, lparam);
-        // Releases and moves always reach the game so a drag that started in the world ends there.
-        if (message == WM_MOUSEMOVE || IsButtonUp(message)) return false;
+        if (message == WM_MOUSEMOVE) return false;
+        // A release reaches the game unless ImGui took the press: a drag that started in the world ends there,
+        // but the release of a click on an overlay window (its close button, say) must not land on the game,
+        // where it would close the world map underneath.
+        if (const int b = ButtonIndex(message); b >= 0) {
+            if (IsButtonUp(message)) return std::exchange(g_swallowed_down[b], false);
+            g_swallowed_down[b] = io.WantCaptureMouse;
+        }
         return io.WantCaptureMouse;
     }
     // Non-client mouse and leave notifications belong to the game; the backend would start TrackMouseEvent.

@@ -27,6 +27,13 @@ bool IconButton(const char* id, std::string_view icon, float size, const char* t
 bool PrimaryButton(const char* label, std::string_view icon = {}, ImVec2 size = ImVec2(0, 0), bool enabled = true);
 bool SecondaryButton(const char* label, std::string_view icon = {}, ImVec2 size = ImVec2(0, 0), bool enabled = true);
 
+// Small "GW Wiki" button that opens a wiki page; `id` keeps several of them in one window apart.
+inline bool WikiButton(const char* id = "")
+{
+    const std::string label = std::string("GW Wiki##gwwiki") + id;
+    return ImGui::SmallButton(label.c_str());
+}
+
 // Small rounded label, e.g. a category.
 void Badge(const char* text, ImU32 fg, ImU32 bg);
 

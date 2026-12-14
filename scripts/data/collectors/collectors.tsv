@@ -4,7 +4,7 @@ g	Lakeside County (pre-Searing)	Jacobs	3 Baked Husks	Accursed Icon;Flame Artifac
 g	Lakeside County (pre-Searing)	Kaylee	3 Grawl Necklaces	Jeweled Chalice;Idol;Earth Scroll;Divine Symbol	0.661	1.101
 g	Lakeside County (pre-Searing)	Walden	3 Unnatural Seeds	Bone Staff;Truncheon;Earth Scroll;Water Staff;Battle Axe	0.216	0.986
 g	Regent Valley (pre-Searing)	Rownan	3 Dull Carapaces	Devourer Egg;Grim Cesta;Storm Artifact;Smiting Staff;Earth Wand	0.233	0.210
-g	Regent Valley (pre-Searing)	Professor Yakkington	50 Red Iris Flowers	Small Equipment Pack
+g	Regent Valley (pre-Searing)	Professor Yakkington	50 Red Iris Flowers	Small Equipment Pack	0.718	0.144
 g	Regent Valley (pre-Searing)	Nicholas Sandford		Gift of the Huntsman
 g	The Catacombs (pre-Searing)	Gwynn	3 Skeletal Limbs	Cane;Frost Artifact;Holy Staff;War Hammer	0.834	0.633
 g	Wizard's Folly (pre-Searing)	Mindle	3 Enchanted Lodestones	Cane;Grim Cesta;War Hammer;Ascalon Longbow	0.735	0.735
@@ -12,7 +12,7 @@ a	Lakeside County (pre-Searing)	Jacobs	3 Baked Husks	Hands (W);Feet (R Me)	0.376
 a	Lakeside County (pre-Searing)	Kaylee	3 Grawl Necklaces	Chest (W R)	0.661	1.101
 a	Regent Valley (pre-Searing)	Hatcher	5 Unnatural Seeds	Chest (W R Mo N Me E)	0.578	0.500
 a	Regent Valley (pre-Searing)	Varis	3 Spider Legs	Legs (W R Mo N Me E)	0.443	0.293
-a	Regent Valley (pre-Searing)	Professor Yakkington	50 Red Iris Flowers	Head (W R Mo N Me E)
+a	Regent Valley (pre-Searing)	Professor Yakkington	50 Red Iris Flowers	Head (W R Mo N Me E)	0.718	0.144
 a	The Catacombs (pre-Searing)	Gwynn	3 Skeletal Limbs	Hands (N)	0.834	0.633
 a	The Catacombs (pre-Searing)	Karleen	5 Gargoyle Skulls	Feet (W R Mo N Me E)	0.348	0.303
 a	Wizard's Folly (pre-Searing)	Mindle	3 Enchanted Lodestones	Hands (Mo E)	0.735	0.735

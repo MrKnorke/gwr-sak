@@ -1,14 +1,15 @@
-// History: a dated list of everything the character finishes - missions (normal/bonus/Hard Mode),
-// vanquishes, dungeons and quests. Stored as GWR-History.json in Documents\Guild Wars, next to
-// the Templates folder.
-#include "BuiltinModules.h"
+// The history tab of easyQuest: a dated list of everything the character finishes - missions
+// (normal/bonus/Hard Mode), vanquishes, dungeons and quests. Stored as GWR-History.json in
+// Documents\Guild Wars, next to the Templates folder. (Formerly the separate History module.)
+#pragma once
+
 #include "HistoryMissionData.h"
 #include "game/GameText.h"
 
 #include <gwr/I18n.h>
 #include <gwr/Json.h>
 #include <gwr/TextUtil.h>
-#include <gwr/sdk/ModuleBase.h>
+#include <gwr/sdk/Widget.h>
 #include <gwr/ui/Theme.h>
 
 #include <GWCA/Constants/Constants.h>
@@ -34,6 +35,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace gwr::core {
@@ -42,25 +44,27 @@ inline namespace history_impl {
 
 enum Kind : uint32_t { kMission, kBonus, kHardMode, kVanquish, kDungeon, kQuest, kKindCount };
 
+// How an entry got into the history; `time` is when that happened.
+//  kDone:   finished while playing on this PC (time = the moment it was finished)
+//  kImport: the character's progress read in once, the first time the character was seen
+//  kSync:   found on login but missing from the history, i.e. done on another PC or on mobile
+enum Source : uint32_t { kDone, kImport, kSync };
+
 struct HistoryEntry {
     uint32_t time = 0;  // unix seconds
     uint32_t kind = kMission;
     uint32_t map_id = 0;
     std::string name;       // quest name; empty = use the map name
     std::string character;
+    uint32_t source = kDone;  // missing in old files: those entries were recorded live (or have time 0 = import)
 };
 
 struct HistoryFile {
     std::vector<HistoryEntry> entries;
-    std::vector<std::string> quests_backfilled;  // characters whose main-quest predecessors were imported
-    std::vector<std::string> backfilled;  // characters whose finished missions were imported
+    std::vector<std::string> backfilled;  // characters whose progress was imported once
 };
 
-struct HistorySettings {
-    int filter = -1;  // -1 = all, else Kind
-};
-
-std::filesystem::path HistoryPath()
+inline std::filesystem::path HistoryPath()
 {
     PWSTR docs = nullptr;
     std::filesystem::path path;
@@ -69,13 +73,32 @@ std::filesystem::path HistoryPath()
     return path / L"GWR-History.json";
 }
 
-bool BitAt(const GW::Array<uint32_t>& a, uint32_t index)
+inline bool BitAt(const GW::Array<uint32_t>& a, uint32_t index)
 {
     const uint32_t word = index / 32;
     return word < a.size() && (a[word] >> (index % 32) & 1u);
 }
 
-const char* KindLabel(uint32_t kind)
+inline const char* SourceLabel(uint32_t source)
+{
+    switch (source) {
+        case kImport: return TR("Imported");
+        case kSync: return TR("Diff sync");
+        default: return TR("Completed on");
+    }
+}
+
+// Creation time of a file (the history file is created by the first import), 0 if unknown.
+inline uint32_t FileCreationTime(const std::filesystem::path& file)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data)) return 0;
+    const uint64_t ft = (static_cast<uint64_t>(data.ftCreationTime.dwHighDateTime) << 32) | data.ftCreationTime.dwLowDateTime;
+    constexpr uint64_t kEpoch = 116444736000000000ull;  // 1970-01-01 in FILETIME units
+    return ft > kEpoch ? static_cast<uint32_t>((ft - kEpoch) / 10000000ull) : 0;
+}
+
+inline const char* KindLabel(uint32_t kind)
 {
     switch (kind) {
         case kMission: return TR("Mission");
@@ -87,11 +110,9 @@ const char* KindLabel(uint32_t kind)
     }
 }
 
-class History final : public sdk::ModuleBase<HistorySettings> {
+class QuestHistory {
 public:
-    History() : ModuleBase("history") {}
-
-    void __cdecl Initialize() override
+    void Initialize()
     {
         Load();
         using namespace GW::Packet::StoC;
@@ -103,17 +124,16 @@ public:
         });
     }
 
-    void __cdecl Terminate() override
+    void Terminate()
     {
         GW::StoC::RemoveCallbacks(&hook_);
         if (dirty_) Save();
     }
 
-    void __cdecl Update(float dt) override
+    void Update(float dt)
     {
         if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) {
             if (dirty_) Save();
-            baseline_ = false;  // re-read after every load, the world arrays change
             return;
         }
         poll_ -= dt;
@@ -127,76 +147,78 @@ public:
             character_ = name;
             highlight_dirty_ = true;
             quests_.clear();
-            baseline_ = false;
+            StartSession();
         }
         PollMissions(*world);
         PollQuests();
         if (highlight_dirty_) ComputeHighlights();
     }
 
-    void __cdecl Draw(bool* visible) override
+    // The history table; `filter` is -1 for all kinds, else a Kind. Returns whether the filter changed.
+    bool DrawTab(int& filter)
     {
-        if (!*visible) return;
-        ImGui::SetNextWindowSize(ImVec2(520 * sdk::Scale(), 360 * sdk::Scale()), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin(TR("History##gwr"), visible)) {
-            const char* labels[] = {TR("All"), TR("Mission"), TR("Mission bonus"), TR("Hard Mode clear"), TR("Vanquish"), TR("Dungeon"), TR("Quest")};
-            ImGui::SetNextItemWidth(180 * sdk::Scale());
-            int idx = settings_.filter + 1;
-            if (ImGui::Combo("##filter", &idx, labels, static_cast<int>(std::size(labels)))) {
-                settings_.filter = idx - 1;
-                RequestSave();
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("%zu", entries_.size());
-            ImGui::SameLine();
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Success), "%s", TR("Green: furthest mission and quest per campaign"));
-            if (ImGui::BeginTable("##history", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
-                ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 130 * sdk::Scale());
-                ImGui::TableSetupColumn(TR("Type"), ImGuiTableColumnFlags_WidthFixed, 110 * sdk::Scale());
-                ImGui::TableSetupColumn(TR("Name"), ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn(TR("Character"), ImGuiTableColumnFlags_WidthFixed, 120 * sdk::Scale());
-                ImGui::TableSetupScrollFreeze(0, 1);
-                ImGui::TableHeadersRow();
-                for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
-                    if (settings_.filter >= 0 && it->kind != static_cast<uint32_t>(settings_.filter)) continue;
-                    ImGui::TableNextRow();
-                    const bool latest = it->character == character_ &&
-                                        ((it->kind == kMission && highlight_missions_.contains(it->map_id)) ||
-                                         (it->kind == kQuest && highlight_quests_.contains(it->name)));
-                    if (latest) ImGui::PushStyleColor(ImGuiCol_Text, ui::color::Success);
-                    ImGui::TableNextColumn();
-                    const auto tt = static_cast<std::time_t>(it->time);
-                    std::tm t{};
-                    localtime_s(&t, &tt);
-                    if (it->time == 0) ImGui::TextDisabled("%s", TR("unknown"));
-                    else ImGui::Text("%04d-%02d-%02d %02d:%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(KindLabel(it->kind));
-                    ImGui::TableNextColumn();
-                    if (!it->name.empty()) ImGui::TextUnformatted(it->name.c_str());
-                    else {
-                        const auto& map = game_text::MapName(it->map_id);
-                        ImGui::TextUnformatted(map.empty() ? "..." : map.c_str());
-                    }
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(it->character.c_str());
-                    if (latest) ImGui::PopStyleColor();
-                }
-                ImGui::EndTable();
-            }
+        bool changed = false;
+        const char* labels[] = {TR("All"), TR("Mission"), TR("Mission bonus"), TR("Hard Mode clear"), TR("Vanquish"), TR("Dungeon"), TR("Quest")};
+        ImGui::SetNextItemWidth(180 * sdk::Scale());
+        int idx = filter + 1;
+        if (ImGui::Combo("##filter", &idx, labels, static_cast<int>(std::size(labels)))) {
+            filter = idx - 1;
+            changed = true;
         }
-        ImGui::End();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu", entries_.size());
+        ImGui::SameLine();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Success), "%s", TR("Green: furthest mission and quest per campaign"));
+        if (ImGui::BeginTable("##history", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 215 * sdk::Scale());
+            ImGui::TableSetupColumn(TR("Type"), ImGuiTableColumnFlags_WidthFixed, 110 * sdk::Scale());
+            ImGui::TableSetupColumn(TR("Name"), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(TR("Character"), ImGuiTableColumnFlags_WidthFixed, 120 * sdk::Scale());
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableHeadersRow();
+            for (auto it = entries_.rbegin(); it != entries_.rend(); ++it) {
+                if (filter >= 0 && it->kind != static_cast<uint32_t>(filter)) continue;
+                ImGui::TableNextRow();
+                const bool latest = it->character == character_ &&
+                                    ((it->kind == kMission && highlight_missions_.contains(it->map_id)) ||
+                                     (it->kind == kQuest && highlight_quests_.contains(it->name)));
+                if (latest) ImGui::PushStyleColor(ImGuiCol_Text, ui::color::Success);
+                ImGui::TableNextColumn();
+                const auto tt = static_cast<std::time_t>(it->time);
+                std::tm t{};
+                localtime_s(&t, &tt);
+                if (it->time == 0) ImGui::Text("%s %s", SourceLabel(it->source), TR("unknown"));
+                else ImGui::Text("%s %04d-%02d-%02d %02d:%02d", SourceLabel(it->source), t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Imported: read in once from the character's progress.\nDiff sync: found on login, done on another PC or on mobile.\nCompleted on: finished while playing here."));
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(KindLabel(it->kind));
+                ImGui::TableNextColumn();
+                if (!it->name.empty()) ImGui::TextUnformatted(it->name.c_str());
+                else {
+                    const auto& map = game_text::MapName(it->map_id);
+                    ImGui::TextUnformatted(map.empty() ? "..." : map.c_str());
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(it->character.c_str());
+                if (latest) ImGui::PopStyleColor();
+            }
+            ImGui::EndTable();
+        }
+        return changed;
     }
 
-    void __cdecl DrawSettings() override
+    void DrawSettings()
     {
         ImGui::TextWrapped(TR("Completed missions, Hard Mode clears, vanquishes, dungeons and quests are listed with their date. Saved to: %s"),
                            HistoryPath().string().c_str());
+        ImGui::TextWrapped("%s", TR("A character's progress is read in once. After that, each login only adds what is missing (progress made on another PC or on mobile), and anything finished here is added right away."));
         if (ImGui::Button(TR("Clear history"))) ImGui::OpenPopup("clear_history?");
         if (ImGui::BeginPopup("clear_history?")) {
             ImGui::TextUnformatted(TR("Delete the whole history?"));
             if (ImGui::Button(TR("Delete"))) {
                 entries_.clear();
+                backfilled_.clear();  // read the progress in again
+                if (!character_.empty()) StartSession();
                 Save();
                 ImGui::CloseCurrentPopup();
             }
@@ -207,14 +229,27 @@ public:
     }
 
 private:
-    void Add(uint32_t kind, uint32_t map_id, std::string name)
+    // Polls after a login during which differences to the history count as import/sync rather than
+    // as finished here: the world arrays can fill in over the first moments.
+    static constexpr int kSyncPolls = 10;
+
+    void StartSession()
+    {
+        phase_ = std::ranges::contains(backfilled_, character_) ? kSync : kImport;
+        sync_polls_ = kSyncPolls;
+        quests_pending_ = true;
+        quest_source_ = phase_;
+    }
+
+    void Add(uint32_t kind, uint32_t map_id, std::string name, uint32_t source = kDone)
     {
         const auto now = static_cast<uint32_t>(std::time(nullptr));
-        // The same event can arrive twice (packet and world state); keep one.
-        for (auto it = entries_.rbegin(); it != entries_.rend() && now - it->time < 120; ++it) {
-            if (it->kind == kind && it->map_id == map_id && it->name == name && it->character == character_) return;
-        }
-        entries_.push_back({now, kind, map_id, std::move(name), character_});
+        // No duplicates: the same event arrives twice (packet and world state), a turned-in quest may
+        // already be derived from the missions, a vanquish packet repeats on every clear.
+        if (std::ranges::any_of(entries_, [&](const HistoryEntry& e) {
+                return e.kind == kind && e.character == character_ && (kind == kQuest ? e.name == name : e.map_id == map_id);
+            })) return;
+        entries_.push_back({now, kind, map_id, std::move(name), character_, source});
         dirty_ = true;
         highlight_dirty_ = true;
     }
@@ -238,32 +273,42 @@ private:
             if (BitAt(w.missions_bonus, map)) now.bonus.push_back(map);
             if (BitAt(w.missions_completed_hm, map)) now.hm.push_back(map);
         }
-        if (baseline_) {
-            for (auto m : now.vanq) if (!std::ranges::contains(last_.vanq, m)) Add(kVanquish, m, {});
-            for (auto m : now.dungeon) if (!std::ranges::contains(last_.dungeon, m)) Add(kDungeon, m, {});
-            for (auto m : now.done) if (!std::ranges::contains(last_.done, m)) Add(kMission, m, {});
-            for (auto m : now.bonus) if (!std::ranges::contains(last_.bonus, m)) Add(kBonus, m, {});
-            for (auto m : now.hm) if (!std::ranges::contains(last_.hm, m)) Add(kHardMode, m, {});
+        // The history itself is the reference: whatever the game marks as finished but the history
+        // lacks is added. Right after login that is the first import or a diff sync (progress made on
+        // another PC / on mobile); later it was finished here and now. The game stores no dates, so
+        // the time is when it was found.
+        std::set<std::pair<uint32_t, uint32_t>> known;
+        for (const auto& e : entries_) {
+            if (e.character == character_ && e.kind != kQuest) known.emplace(e.kind, e.map_id);
         }
-        // First time we see this character: import everything the save already marks as finished.
-        // The game stores no dates, so these entries have time 0 and show as "unknown".
-        if (!baseline_ && !std::ranges::contains(backfilled_, character_)) {
-            const auto raw = [&](Kind k, const std::vector<uint32_t>& maps) {
-                for (auto m : maps) entries_.push_back({0, k, m, {}, character_});
+        const uint32_t source = phase_;
+        bool new_mission = false;
+        // Map by map, so a mission synced together with its bonus / Hard Mode clear stays together.
+        std::set<uint32_t> maps;
+        for (const auto* v : {&now.done, &now.bonus, &now.hm, &now.vanq, &now.dungeon}) maps.insert(v->begin(), v->end());
+        for (auto m : maps) {
+            const auto diff = [&](Kind k, const std::vector<uint32_t>& set) {
+                if (!std::ranges::contains(set, m) || known.contains({k, m})) return;
+                Add(k, m, {}, source);
+                if (k == kMission) new_mission = true;
             };
-            raw(kMission, now.done);
-            raw(kBonus, now.bonus);
-            raw(kHardMode, now.hm);
-            raw(kVanquish, now.vanq);
-            raw(kDungeon, now.dungeon);
-            backfilled_.push_back(character_);
-            std::ranges::stable_sort(entries_, {}, &HistoryEntry::time);
-            dirty_ = true;
-            highlight_dirty_ = true;
+            diff(kMission, now.done);
+            diff(kBonus, now.bonus);
+            diff(kHardMode, now.hm);
+            diff(kVanquish, now.vanq);
+            diff(kDungeon, now.dungeon);
         }
-        last_ = std::move(now);
-        baseline_ = true;
-        BackfillQuests();
+        if (!std::ranges::contains(backfilled_, character_)) {
+            backfilled_.push_back(character_);
+            dirty_ = true;
+        }
+        done_ = std::move(now.done);
+        if (new_mission) {
+            quests_pending_ = true;
+            quest_source_ = source == kDone ? kSync : source;  // derived quests were not seen being finished
+        }
+        if (quests_pending_) BackfillQuests();
+        if (sync_polls_ > 0 && --sync_polls_ == 0) phase_ = kDone;
     }
 
     struct CsvRow {
@@ -364,7 +409,6 @@ private:
 
     void BackfillQuests()
     {
-        if (std::ranges::contains(quests_backfilled_, character_)) return;
         const auto ids_by_name = MissionNameTable();
         const auto& csv = Csv();
         bool all_found = true;
@@ -373,6 +417,7 @@ private:
         }
         if (!all_found && ++backfill_tries_ < 15) return;  // names still decoding; retry next poll
 
+        const auto now = static_cast<uint32_t>(std::time(nullptr));
         std::map<std::string, int> done_step;  // campaign -> highest finished mission step
         std::map<std::pair<std::string, int>, uint32_t> step_map;  // campaign+step -> a map of that step
         for (const auto& row : csv) {
@@ -381,7 +426,7 @@ private:
             if (it == ids_by_name.end()) continue;
             step_map.emplace(std::pair{row.campaign, row.step}, it->second.front());
             for (auto id : it->second) {
-                if (std::ranges::contains(last_.done, id)) done_step[row.campaign] = std::max(done_step[row.campaign], row.step);
+                if (std::ranges::contains(done_, id)) done_step[row.campaign] = std::max(done_step[row.campaign], row.step);
             }
         }
         for (const auto& row : csv) {
@@ -390,9 +435,9 @@ private:
             if (d == done_step.end() || row.step > d->second) continue;
             if (std::ranges::any_of(entries_, [&](const HistoryEntry& e) { return e.kind == kQuest && e.name == row.de && e.character == character_; })) continue;
             const auto m = step_map.find({row.campaign, row.step});
-            entries_.push_back({0, kQuest, m == step_map.end() ? 0 : m->second, row.de, character_});
+            entries_.push_back({now, kQuest, m == step_map.end() ? 0 : m->second, row.de, character_, quest_source_});
         }
-        quests_backfilled_.push_back(character_);
+        quests_pending_ = false;
         highlight_dirty_ = true;
         backfill_tries_ = 0;
         std::ranges::stable_sort(entries_, {}, &HistoryEntry::time);
@@ -428,9 +473,23 @@ private:
         if (json::ReadFile(HistoryPath(), f)) {
             entries_ = std::move(f.entries);
             backfilled_ = std::move(f.backfilled);
-            quests_backfilled_ = std::move(f.quests_backfilled);
+        }
+        // Older files stored the first import with time 0; date those by the file's creation.
+        const uint32_t created = FileCreationTime(HistoryPath());
+        for (auto& e : entries_) {
+            if (e.time != 0) continue;
+            e.source = kImport;
+            e.time = created;
+            dirty_ = true;
         }
         std::ranges::stable_sort(entries_, {}, &HistoryEntry::time);
+        // Drop duplicates older versions could write (keeps the earliest).
+        std::set<std::tuple<std::string, uint32_t, uint32_t, std::string>> seen;
+        const auto before = entries_.size();
+        std::erase_if(entries_, [&](const HistoryEntry& e) {
+            return !seen.emplace(e.character, e.kind, e.kind == kQuest ? 0u : e.map_id, e.kind == kQuest ? e.name : std::string{}).second;
+        });
+        if (entries_.size() != before) dirty_ = true;
     }
 
     void Save()
@@ -438,7 +497,7 @@ private:
         dirty_ = false;
         std::error_code ec;
         std::filesystem::create_directories(HistoryPath().parent_path(), ec);
-        json::WriteFile(HistoryPath(), HistoryFile{entries_, quests_backfilled_, backfilled_});
+        json::WriteFile(HistoryPath(), HistoryFile{entries_, backfilled_});
     }
 
     struct Snapshot {
@@ -453,25 +512,22 @@ private:
     GW::HookEntry hook_;
     std::vector<HistoryEntry> entries_;
     std::vector<std::string> backfilled_;
-    std::vector<std::string> quests_backfilled_;
     int backfill_tries_ = 0;
     int highlight_tries_ = 0;
     bool highlight_dirty_ = true;
     std::set<uint32_t> highlight_missions_;
     std::set<std::string> highlight_quests_;
     std::map<uint32_t, QuestState> quests_;
-    Snapshot last_;
+    std::vector<uint32_t> done_;  // finished missions of the current character, last poll
     std::string character_;
-    bool baseline_ = false;
+    uint32_t phase_ = kImport;          // source for differences found now
+    int sync_polls_ = 0;
+    bool quests_pending_ = false;       // re-derive main quests from finished missions
+    uint32_t quest_source_ = kImport;
     bool dirty_ = false;
     float poll_ = 0;
 };
 
-}
-
-sdk::IModule* CreateHistory()
-{
-    return new History();
 }
 
 }

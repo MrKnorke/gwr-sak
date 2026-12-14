@@ -306,6 +306,12 @@ public:
         if (on && settings_.refill_from_storage) StartRefill(false);
         if (!on) StopRefill();
     }
+    bool IsActiveId(const std::string& id) const
+    {
+        const auto& active = ActiveMapView();
+        const auto it = active.find(id);
+        return it != active.end() && it->second;
+    }
     void SetActive(const std::string& id, bool on)
     {
         ActiveMap()[id] = on;
@@ -612,6 +618,11 @@ void SetMasterEnabled(bool enabled)
 void SetActive(const std::string& id, bool active)
 {
     if (g_pcons) g_pcons->SetActive(id, active);
+}
+
+bool IsActive(const std::string& id)
+{
+    return g_pcons && g_pcons->IsActiveId(id);
 }
 
 std::vector<std::pair<std::string, std::string>> List()

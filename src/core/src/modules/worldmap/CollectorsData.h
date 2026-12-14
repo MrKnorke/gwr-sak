@@ -32,7 +32,7 @@ inline constexpr Collector kCollectors[] = {
     {GW::Constants::MapID::Lakeside_County, 3, "Kaylee", "3 Grawl Necklaces", "Jeweled Chalice;Idol;Earth Scroll;Divine Symbol", "Chest (W R)", 0.661f, 1.101f, true},
     {GW::Constants::MapID::Lakeside_County, 1, "Walden", "3 Unnatural Seeds", "Bone Staff;Truncheon;Earth Scroll;Water Staff;Battle Axe", "", 0.216f, 0.986f, true},
     {GW::Constants::MapID::Regent_Valley_pre_Searing, 1, "Rownan", "3 Dull Carapaces", "Devourer Egg;Grim Cesta;Storm Artifact;Smiting Staff;Earth Wand", "", 0.233f, 0.210f, true},
-    {GW::Constants::MapID::Regent_Valley_pre_Searing, 3, "Professor Yakkington", "50 Red Iris Flowers", "Small Equipment Pack", "Head (W R Mo N Me E)", 0.000f, 0.000f, false},
+    {GW::Constants::MapID::Regent_Valley_pre_Searing, 3, "Professor Yakkington", "50 Red Iris Flowers", "Small Equipment Pack", "Head (W R Mo N Me E)", 0.718f, 0.144f, true},
     {GW::Constants::MapID::Regent_Valley_pre_Searing, 1, "Nicholas Sandford", "", "Gift of the Huntsman", "", 0.000f, 0.000f, false},
     {GW::Constants::MapID::The_Catacombs, 3, "Gwynn", "3 Skeletal Limbs", "Cane;Frost Artifact;Holy Staff;War Hammer", "Hands (N)", 0.834f, 0.633f, true},
     {GW::Constants::MapID::Wizards_Folly, 3, "Mindle", "3 Enchanted Lodestones", "Cane;Grim Cesta;War Hammer;Ascalon Longbow", "Hands (Mo E)", 0.735f, 0.735f, true},

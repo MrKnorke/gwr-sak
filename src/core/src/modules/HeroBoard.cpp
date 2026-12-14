@@ -9,6 +9,7 @@
 #include "game/PartyWindow.h"
 #include "game/SkillIcons.h"
 #include "game/WorldRenderer.h"
+#include "PartyStatsPanel.h"
 
 #include <gwr/I18n.h>
 #include <gwr/sdk/ModuleBase.h>
@@ -28,6 +29,7 @@
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 
 #include <windows.h>
 #include <windowsx.h>
@@ -60,6 +62,7 @@ struct HeroBoardSettings {
     std::vector<CustomFormation> custom_formations;
     int spacing_range = 0;
     std::map<std::string, std::string> nicknames;  // hero id -> nickname
+    PartyStatisticsSettings stats;
 };
 
 enum class Mode { Compact, Medium, Max };
@@ -93,20 +96,26 @@ struct Hero {
 
 class HeroBoard final : public sdk::ModuleBase<HeroBoardSettings> {
 public:
-    HeroBoard() : ModuleBase("hero_board") {}
+    HeroBoard() : ModuleBase("hero_board"), stats_panel_(&settings_.stats) {}
 
     void __cdecl Initialize() override
     {
         hero_nicknames::Replace(settings_.nicknames);
         seen_version_ = hero_nicknames::Version();
         GW::GameThread::Enqueue([] { hero_nicknames::InstallHook(); });
+        stats_panel_.Initialize();
     }
 
-    void __cdecl Terminate() override { hero_nicknames::RemoveHook(); }
+    void __cdecl Terminate() override
+    {
+        hero_nicknames::RemoveHook();
+        stats_panel_.Terminate();
+    }
 
     // Nicknames set elsewhere (build library) are saved with the board's settings.
     void __cdecl Update(float) override
     {
+        stats_panel_.Update();
         const uint32_t v = hero_nicknames::Version();
         if (v == seen_version_) return;
         seen_version_ = v;
@@ -156,6 +165,14 @@ public:
         if (settings_.show_all_bar) DrawAllBar(heroes, s);
         if (settings_.show_formation_bar && !heroes.empty()) DrawFormationBar(heroes, s);
         if (settings_.show_nick_bar && !heroes.empty()) DrawNicknameBar(heroes, s);
+        if (show_stats_) {
+            if (settings_.show_nick_bar && heroes.empty()) DrawNicknameBar(heroes, s);
+            ImGui::BeginChild("##partystats", ImVec2(0, 0), false);
+            stats_panel_.DrawContent();
+            ImGui::EndChild();
+            ImGui::End();
+            return;
+        }
         if (heroes.empty()) {
             ui::TextSecondary(TR("No heroes in your party."));
             ImGui::End();
@@ -172,6 +189,7 @@ public:
         else if (per_hero >= HeroHeight(Mode::Medium, s)) mode = Mode::Medium;
 
         const float width = ImGui::GetContentRegionAvail().x;
+        if (mode == Mode::Compact) ComputeCompactLayout(heroes, width, s);
         UpdateSharedIcons(heroes, mode, width, s);
         for (const auto& hero : heroes) {
             ImGui::PushID(static_cast<int>(hero.agent_id));
@@ -191,6 +209,7 @@ public:
         c |= ImGui::Checkbox(TR("Show skill bars"), &settings_.show_skills);
         c |= ImGui::Checkbox(TR("Nickname buttons"), &settings_.show_nick_bar);
         ui::HelpTooltip(TR("Click the pencil next to a hero's name (or right click the name) to give it a nickname."));
+        c |= stats_panel_.DrawSettings();
         if (c) RequestSave();
     }
 
@@ -458,12 +477,12 @@ private:
 
     void DrawNicknameBar(const std::vector<Hero>& heroes, float s)
     {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(TR("Nicknames:"));
-        ImGui::SameLine();
-        if (ImGui::Button(TR("Reset##nick"))) {
+        if (ImGui::Button(TR("Reset nicknames##nick"))) {
             for (const auto& h : heroes) SetNickname(h.hero_id, std::string());
         }
+        ImGui::SameLine();
+        // Toggle: shows the group statistics instead of the heroes, and back.
+        if (ImGui::Button(show_stats_ ? TR("HeroBoard##toggle") : TR("Group statistics##toggle"))) show_stats_ = !show_stats_;
         ImGui::Dummy(ImVec2(0, 2 * s));
     }
 
@@ -491,13 +510,15 @@ private:
     }
 
     char edit_buf_[64] = {};
+    bool show_stats_ = false;
+    PartyStatistics stats_panel_;
 
     // Per hero block heights in unscaled pixels: header, bars, skills, spacing.
     float HeroHeight(Mode mode, float s) const
     {
         switch (mode) {
         case Mode::Compact: return 24 * s;
-        case Mode::Medium: return (18 + 46 + (settings_.show_skills ? 31 : 0) + 8) * s;
+        case Mode::Medium: return (2 * 20 + (settings_.show_skills ? 34 : 0) + 6) * s;
         case Mode::Max: return (18 + 46 + (settings_.show_skills ? 31 : 0) + 8) * s;
         }
         return 24 * s;
@@ -595,20 +616,65 @@ private:
         d->AddText(font, size, pos, color, text.c_str());
     }
 
-    static void Bar(ImDrawList* d, ImVec2 a, ImVec2 b, float frac, ImU32 fill, const std::string& text, bool dead)
-    {
-        d->AddRectFilled(a, b, IM_COL32(12, 12, 12, 230));
-        frac = std::clamp(frac, 0.0f, 1.0f);
-        if (frac > 0.0f) d->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(a.x + 1 + (b.x - a.x - 2) * frac, b.y - 1), dead ? IM_COL32(70, 70, 70, 255) : fill);
-        d->AddRect(a, b, IM_COL32(0, 0, 0, 255));
-        const float fs = std::max(9.0f, (b.y - a.y) - 3.0f);
-        const ImVec2 ts = TextSize(fs, text.c_str());
-        Text(d, ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), fs, IM_COL32(255, 255, 255, 255), text);
-    }
-
     struct Vitals {
         float hp_frac = 0, hp = 0, en_frac = 0, en = 0;
+        float hp_pips = 0, en_pips = 0;  // regeneration (+) / degeneration (-) in whole pips
     };
+
+    // The game only refreshes a hero's energy now and then. Between two refreshes the value is
+    // advanced with the regeneration rate, so the bar does not stand still.
+    struct EnergyTrack {
+        float raw = -1.0f;
+        double since = 0.0;
+    };
+
+    static float ExtrapolateEnergy(uint32_t agent_id, float raw, float max_en, float rate_per_sec)
+    {
+        static std::map<uint32_t, EnergyTrack> tracks;
+        const double now = ImGui::GetTime();
+        auto& t = tracks[agent_id];
+        if (std::fabs(t.raw - raw) > 0.01f || now < t.since) {
+            t.raw = raw;
+            t.since = now;
+        }
+        const float elapsed = static_cast<float>(std::min(now - t.since, 30.0));
+        return std::clamp(raw + rate_per_sec * elapsed, 0.0f, max_en);
+    }
+
+    // A regeneration value is a fraction of the maximum per second; anything larger is already whole pips.
+    static float HealthPips(float regen, float max_hp)
+    {
+        if (std::fabs(regen) > 1.0f) return regen;
+        return max_hp > 1.0f ? regen * max_hp / 2.0f : 0.0f;
+    }
+
+    static float EnergyPips(float regen, float max_en)
+    {
+        if (std::fabs(regen) > 1.0f) return regen;
+        return max_en > 1.0f ? regen * max_en * 3.0f : 0.0f;
+    }
+
+    // Small arrows at the right edge of a bar: green up = regeneration, red down = degeneration, one per pip.
+    static void DrawPips(ImDrawList* d, ImVec2 a, ImVec2 b, float pips)
+    {
+        const int n = std::min(10, static_cast<int>(std::lround(std::fabs(pips))));
+        if (n == 0) return;
+        const bool up = pips > 0;
+        const float h = std::max(4.0f, (b.y - a.y) * 0.42f), w = h * 1.1f;
+        const ImU32 col = up ? IM_COL32(90, 230, 90, 255) : IM_COL32(240, 70, 70, 255);
+        const float cy = (a.y + b.y) * 0.5f;
+        float x = b.x - 3.0f - w;
+        for (int i = 0; i < n && x > a.x; ++i, x -= w + 1.0f) {
+            if (up) {
+                d->AddTriangleFilled(ImVec2(x + w * 0.5f, cy - h * 0.5f), ImVec2(x, cy + h * 0.5f), ImVec2(x + w, cy + h * 0.5f), col);
+                d->AddTriangle(ImVec2(x + w * 0.5f, cy - h * 0.5f), ImVec2(x, cy + h * 0.5f), ImVec2(x + w, cy + h * 0.5f), IM_COL32(0, 0, 0, 200));
+            }
+            else {
+                d->AddTriangleFilled(ImVec2(x, cy - h * 0.5f), ImVec2(x + w, cy - h * 0.5f), ImVec2(x + w * 0.5f, cy + h * 0.5f), col);
+                d->AddTriangle(ImVec2(x, cy - h * 0.5f), ImVec2(x + w, cy - h * 0.5f), ImVec2(x + w * 0.5f, cy + h * 0.5f), IM_COL32(0, 0, 0, 200));
+            }
+        }
+    }
 
     // Health and energy of another agent: the fractions are on the agent, the absolute values come
     // from the map agent when the game fills them.
@@ -623,10 +689,12 @@ private:
             if (m->max_health > 1.0f && m->cur_health >= 0.0f && m->cur_health <= m->max_health) {
                 v.hp = m->cur_health;
                 v.hp_frac = m->cur_health / m->max_health;
+                v.hp_pips = HealthPips(m->health_regen, m->max_health);
             }
             if (m->max_energy > 1.0f && m->cur_energy >= 0.0f && m->cur_energy <= m->max_energy) {
-                v.en = m->cur_energy;
-                v.en_frac = m->cur_energy / m->max_energy;
+                v.en_pips = EnergyPips(m->energy_regen, m->max_energy);
+                v.en = ExtrapolateEnergy(agent_id, m->cur_energy, m->max_energy, v.en_pips / 3.0f);
+                v.en_frac = v.en / m->max_energy;
             }
         }
         return v;
@@ -638,21 +706,43 @@ private:
         v.hp_frac = std::clamp(l.hp, 0.0f, 1.0f);
         float max_hp = static_cast<float>(l.max_hp), max_en = static_cast<float>(l.max_energy);
         v.en_frac = l.energy;
+        float en_regen = l.energy_regen;
+        bool have_map = false;
         if (const auto* m = GW::Agents::GetMapAgentByID(l.agent_id)) {
             if (m->max_health > 1.0f) max_hp = m->max_health;
-            if (m->max_energy > 1.0f) max_en = m->max_energy;
-            if (m->cur_energy > 1.0f && m->max_energy > 1.0f) v.en_frac = m->cur_energy / m->max_energy;
-            else if (m->max_energy > 1.0f && m->cur_energy >= 0.0f) v.en_frac = m->cur_energy;
+            if (m->max_energy > 1.0f) {
+                max_en = m->max_energy;
+                en_regen = m->energy_regen;
+                if (m->cur_energy >= 0.0f && m->cur_energy <= m->max_energy) {
+                    v.en = ExtrapolateEnergy(l.agent_id, m->cur_energy, m->max_energy, EnergyPips(en_regen, max_en) / 3.0f);
+                    v.en_frac = v.en / m->max_energy;
+                    have_map = true;
+                }
+            }
         }
         v.en_frac = std::clamp(v.en_frac, 0.0f, 1.0f);
         v.hp = max_hp > 1.0f ? v.hp_frac * max_hp : -1.0f;
-        v.en = max_en > 1.0f ? v.en_frac * max_en : -1.0f;
+        if (!have_map) v.en = max_en > 1.0f ? v.en_frac * max_en : -1.0f;
+        v.hp_pips = HealthPips(l.hp_pips, max_hp);
+        v.en_pips = EnergyPips(en_regen, max_en);
         return v;
     }
 
     static std::string Number(float value, float frac)
     {
         return value >= 0.0f ? std::format("{}", static_cast<int>(std::lround(value))) : std::format("{:.0f}%", frac * 100.0f);
+    }
+
+    static void Bar(ImDrawList* d, ImVec2 a, ImVec2 b, float frac, ImU32 fill, const std::string& text, bool dead, float pips = 0.0f)
+    {
+        d->AddRectFilled(a, b, IM_COL32(12, 12, 12, 230));
+        frac = std::clamp(frac, 0.0f, 1.0f);
+        if (frac > 0.0f) d->AddRectFilled(ImVec2(a.x + 1, a.y + 1), ImVec2(a.x + 1 + (b.x - a.x - 2) * frac, b.y - 1), dead ? IM_COL32(70, 70, 70, 255) : fill);
+        d->AddRect(a, b, IM_COL32(0, 0, 0, 255));
+        const float fs = std::max(9.0f, (b.y - a.y) - 3.0f);
+        const ImVec2 ts = TextSize(fs, text.c_str());
+        Text(d, ImVec2((a.x + b.x - ts.x) * 0.5f, (a.y + b.y - ts.y) * 0.5f), fs, IM_COL32(255, 255, 255, 255), text);
+        if (!dead) DrawPips(d, a, b, pips);
     }
 
     // Lightning bolt, shield, cross: the three behaviours, like the game's own buttons.
@@ -791,27 +881,71 @@ private:
 
     // ---- hero ------------------------------------------------------------------------------
 
-    std::string HeroLabel(const Hero& h, bool with_number) const
+    void HeroParts(const Hero& h, std::string& prof, std::string& name) const
     {
-        std::string name = NicknameOf(h.hero_id);
+        name = NicknameOf(h.hero_id);
         if (name.empty()) name = game_text::AgentName(h.agent_id);
         if (name.empty()) name = build_loader::HeroName(h.hero_id);
-        std::string prof;
+        prof.clear();
         if (h.living) {
             const auto p = std::min<size_t>(static_cast<size_t>(h.living->primary), 10);
             const auto sc = std::min<size_t>(static_cast<size_t>(h.living->secondary), 10);
             prof = std::format("{}{}{}{} ", kProf[p], sc ? "/" : "", kProf[sc], h.living->level);
         }
+    }
+
+    std::string HeroLabel(const Hero& h, bool with_number) const
+    {
+        std::string prof, name;
+        HeroParts(h, prof, name);
         return with_number ? TRF("Hero {}: {}{}", h.number, prof, name) : std::format("{}{}", prof, name);
     }
 
+    // Compact (one line) column widths. Wider window: only the status grows. Narrower: first class/level
+    // disappear, then health/energy shrink, and last the name is cut. Room for 3 status icons is always kept.
+    struct CompactLayout {
+        float prof_w = 0, name_w = 0, hp_w = 0, en_w = 0;
+    };
+    CompactLayout cl_;
+
+    void ComputeCompactLayout(const std::vector<Hero>& heroes, float width, float s)
+    {
+        const float fs = 13 * s, btn_sz = 16 * s;
+        float prof_ideal = 0, name_ideal = 0;
+        for (const auto& h : heroes) {
+            std::string prof, name;
+            HeroParts(h, prof, name);
+            prof_ideal = std::max(prof_ideal, TextSize(fs, prof.c_str()).x);
+            name_ideal = std::max(name_ideal, TextSize(fs, name.c_str()).x);
+        }
+        name_ideal += 17 * s;  // pencil
+        const float hp_max = 92 * s, en_max = 58 * s, hp_min = 40 * s, en_min = 30 * s, name_min = 22 * s;
+        const float status_min = 3 * (BaseIcon(Mode::Compact, s) + 2 * s);
+        const float avail = width - 3 * (btn_sz + 2 * s) - 3 * s - status_min;
+
+        CompactLayout c;
+        c.prof_w = prof_ideal;
+        c.name_w = name_ideal;
+        c.hp_w = hp_max;
+        c.en_w = en_max;
+        if (avail < c.prof_w + c.name_w + c.hp_w + c.en_w) c.prof_w = 0;
+        if (avail < c.name_w + c.hp_w + c.en_w) {
+            const float bars_avail = std::max(hp_min + en_min, avail - c.name_w);
+            const float t = std::clamp((bars_avail - (hp_min + en_min)) / ((hp_max + en_max) - (hp_min + en_min)), 0.0f, 1.0f);
+            c.hp_w = hp_min + (hp_max - hp_min) * t;
+            c.en_w = en_min + (en_max - en_min) * t;
+            c.name_w = std::clamp(avail - c.hp_w - c.en_w, name_min, name_ideal);
+        }
+        cl_ = c;
+    }
+
     static float BaseIcon(Mode mode, float s) { return mode == Mode::Compact ? 16 * s : (mode == Mode::Max ? 26 * s : 22 * s); }
-    static float StatusX0(Mode mode, float width, float s)
+    float StatusX0(Mode mode, float width, float s) const
     {
         const float btn_sz = mode == Mode::Compact ? 16 * s : (mode == Mode::Max ? 20 * s : 18 * s);
         const float bw0 = std::clamp(width * 0.38f, 90 * s, 170 * s);
         return mode == Mode::Compact
-                   ? std::max(60 * s, width * 0.3f) + std::max(40 * s, width * 0.2f) + std::max(30 * s, width * 0.13f) + 3 * (btn_sz + 2 * s) + 3 * s
+                   ? cl_.prof_w + cl_.name_w + cl_.hp_w + cl_.en_w + 3 * (btn_sz + 2 * s) + 3 * s
                    : bw0 + 6 * s + 3 * (btn_sz + 2 * s) + 4 * s;
     }
 
@@ -863,15 +997,18 @@ private:
             const float rh = height - 2 * s, bar_h = 14 * s, y = origin.y + (rh - bar_h) * 0.5f + 1 * s;
             const float fs = 13 * s, btn = btn_sz;
             float x = origin.x;
-            const float name_w = std::max(60 * s, width * 0.3f), hp_w = std::max(40 * s, width * 0.2f), en_w = std::max(30 * s, width * 0.13f);
+            const float name_w = cl_.prof_w + cl_.name_w, hp_w = cl_.hp_w, en_w = cl_.en_w;
+            std::string prof, nm;
+            HeroParts(hero, prof, nm);
+            const std::string label = cl_.prof_w > 0 ? prof + nm : nm;
             d->PushClipRect(ImVec2(x, origin.y), ImVec2(x + name_w - 3 * s, origin.y + height), true);
-            Text(d, ImVec2(x, origin.y + (rh - fs) * 0.5f), fs, name_col, HeroLabel(hero, false));
+            Text(d, ImVec2(x, origin.y + (rh - fs) * 0.5f), fs, name_col, label);
             d->PopClipRect();
-            edit_clicked = EditButton(d, ImVec2(x + std::min(TextSize(fs, HeroLabel(hero, false).c_str()).x + 3 * s, name_w - 14 * s), origin.y + (rh - 11 * s) * 0.5f), 11 * s);
+            edit_clicked = EditButton(d, ImVec2(x + std::min(TextSize(fs, label.c_str()).x + 3 * s, name_w - 14 * s), origin.y + (rh - 11 * s) * 0.5f), 11 * s);
             x += name_w;
-            Bar(d, ImVec2(x, y), ImVec2(x + hp_w - 3 * s, y + bar_h), v.hp_frac, hp_col, Number(v.hp, v.hp_frac), dead);
+            Bar(d, ImVec2(x, y), ImVec2(x + hp_w - 3 * s, y + bar_h), v.hp_frac, hp_col, Number(v.hp, v.hp_frac), dead, v.hp_pips);
             x += hp_w;
-            Bar(d, ImVec2(x, y), ImVec2(x + en_w - 3 * s, y + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead);
+            Bar(d, ImVec2(x, y), ImVec2(x + en_w - 3 * s, y + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead, v.en_pips);
             x += en_w;
             const float by = origin.y + (rh - btn) * 0.5f + 1 * s;
             for (int b = 0; b < 3; ++b) {
@@ -881,6 +1018,33 @@ private:
             x += 3 * s;
             IconGrid(d, ImVec2(x, origin.y + (region_h - (static_cast<float>(rows) * (icon_sz + 2.0f) - 2.0f)) * 0.5f + 1 * s), origin.x + width - x, icon_sz, rows, all);
         }
+        else if (mode == Mode::Medium) {
+            // 2 rows x 2 columns: name | buffs, health+energy | debuffs.
+            const float row_h = 20 * s, lw = bw0;
+            const std::string label = HeroLabel(hero, true);
+            d->PushClipRect(ImVec2(origin.x, origin.y), ImVec2(origin.x + lw, origin.y + row_h), true);
+            Text(d, ImVec2(origin.x, origin.y + (row_h - 14 * s) * 0.5f), 14 * s, name_col, label, true);
+            d->PopClipRect();
+            edit_clicked = EditButton(d, ImVec2(origin.x + std::min(TextSize(14 * s, label.c_str()).x + 4 * s, lw - 14 * s), origin.y + (row_h - 12 * s) * 0.5f), 12 * s);
+            const float bar_h = 16 * s, by2 = origin.y + row_h + (row_h - bar_h) * 0.5f;
+            const float en_w = std::max(30 * s, lw * 0.36f), hp_w = lw - en_w;
+            Bar(d, ImVec2(origin.x, by2), ImVec2(origin.x + hp_w - 3 * s, by2 + bar_h), v.hp_frac, hp_col, Number(v.hp, v.hp_frac), dead, v.hp_pips);
+            Bar(d, ImVec2(origin.x + hp_w, by2), ImVec2(origin.x + lw, by2 + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead, v.en_pips);
+            float x = origin.x + lw + 6 * s;
+            const float by = origin.y + (2 * row_h - btn_sz) * 0.5f;
+            for (int b = 0; b < 3; ++b) {
+                if (BehaviorButton(std::format("##b{}", b).c_str(), b, beh == b, ImVec2(x, by), btn_sz)) SetBehavior(hero.agent_id, b);
+                x += btn_sz + 2 * s;
+            }
+            x += 4 * s;
+            const float status_w = origin.x + width - x;
+            int r1 = 1, r2 = 1;
+            const float isz = std::min(FitIcons(status_w, row_h - 2 * s, buffs.size(), row_h - 2 * s, 10 * s, 1, r1),
+                                       FitIcons(status_w, row_h - 2 * s, harmful.size(), row_h - 2 * s, 10 * s, 1, r2));
+            IconGrid(d, ImVec2(x, origin.y + 1 * s), status_w, isz, 1, buffs);
+            IconGrid(d, ImVec2(x, origin.y + row_h + 1 * s), status_w, isz, 1, harmful);
+            if (settings_.show_skills) DrawSkills(hero, ImVec2(origin.x, origin.y + 2 * row_h + 3 * s), width, s);
+        }
         else {
             const float head_h = 18 * s, bars_h = 46 * s, bar_h = (max ? 22 : 14) * s;
             const std::string label = HeroLabel(hero, true);
@@ -888,9 +1052,9 @@ private:
             edit_clicked = EditButton(d, ImVec2(origin.x + TextSize(14 * s, label.c_str()).x + 4 * s, origin.y + 2 * s), 12 * s);
             const float body_y = origin.y + head_h;
             const float bw = bw0;
-            Bar(d, ImVec2(origin.x, body_y), ImVec2(origin.x + bw, body_y + bar_h), v.hp_frac, hp_col, Number(v.hp, v.hp_frac), dead);
+            Bar(d, ImVec2(origin.x, body_y), ImVec2(origin.x + bw, body_y + bar_h), v.hp_frac, hp_col, Number(v.hp, v.hp_frac), dead, v.hp_pips);
             const float y2 = body_y + bars_h - bar_h;
-            Bar(d, ImVec2(origin.x, y2), ImVec2(origin.x + bw, y2 + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead);
+            Bar(d, ImVec2(origin.x, y2), ImVec2(origin.x + bw, y2 + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead, v.en_pips);
             const float btn = btn_sz;
             float x = origin.x + bw + 6 * s;
             const float by = body_y + (bars_h - btn) * 0.5f;
@@ -909,8 +1073,8 @@ private:
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(ImVec2(width, height));
         {
-            const float name_w = mode == Mode::Compact ? std::max(60 * s, width * 0.3f) : bw0;
-            const float name_h = mode == Mode::Compact ? height : 18 * s;
+            const float name_w = mode == Mode::Compact ? cl_.prof_w + cl_.name_w : bw0;
+            const float name_h = mode == Mode::Compact ? height : (mode == Mode::Medium ? 20 * s : 18 * s);
             NicknamePopup(hero, origin, ImVec2(origin.x + name_w, origin.y + name_h), edit_clicked);
         }
         const float line_y = origin.y + height - 3 * s;
@@ -945,21 +1109,40 @@ private:
             const ImVec2 a(pos.x + static_cast<float>(i) * (size + gap), pos.y), b(a.x + size, a.y + size);
             skill_icons::Draw(d, static_cast<uint32_t>(sk.skill_id), a, b);
             const bool disabled = (bar->disabled >> i) & 1;
-            if (sk.GetRecharge() != 0) d->AddRectFilled(a, b, IM_COL32(0, 0, 0, 150));
+            const uint32_t recharge = sk.GetRecharge();
+            if (recharge != 0) {
+                d->AddRectFilled(a, b, IM_COL32(0, 0, 0, 150));
+                if (recharge <= 1'800'000u) {
+                    const uint32_t secs = (recharge + 999u) / 1000u;
+                    const std::string cd = secs >= 60 ? std::format("{}m", (secs + 59) / 60) : std::format("{}", secs);
+                    const float fs = std::max(9.0f, size * 0.5f);
+                    const ImVec2 ts = TextSize(fs, cd.c_str());
+                    Text(d, ImVec2(a.x + (size - ts.x) * 0.5f, a.y + (size - ts.y) * 0.5f), fs, IM_COL32(255, 255, 255, 255), cd, true);
+                }
+            }
             if (disabled) {
                 d->AddRectFilled(a, b, IM_COL32(120, 0, 0, 120));
                 d->AddLine(a, b, IM_COL32(255, 80, 80, 255), 2.0f);
             }
             d->AddRect(a, b, IM_COL32(0, 0, 0, 255));
             if (ImGui::IsMouseHoveringRect(a, b)) {
-                ImGui::SetTooltip("%s\n%s", game_text::SkillName(static_cast<uint32_t>(sk.skill_id)).c_str(), TR("Left click: hero uses this skill. Right click: forbid it."));
+                ImGui::SetTooltip("%s\n%s", game_text::SkillName(static_cast<uint32_t>(sk.skill_id)).c_str(), TR("Left click: hero casts this skill on your target. Right click: forbid / allow it."));
                 const bool left = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
                 const bool right = ImGui::IsMouseClicked(ImGuiMouseButton_Right);
                 if ((left || right) && sdk::GameplayAllowed()) {
-                    const uint32_t agent = hero.agent_id;
-                    const uint32_t slot = static_cast<uint32_t>(i);
-                    const bool disable = right;  // left click: hero may use it, right click: forbidden
-                    GW::GameThread::Enqueue([agent, slot, disable] { GW::PartyMgr::SetHeroSkillDisabled(agent, slot, disable); });
+                    if (left && hero.number >= 1 && hero.number <= 7) {
+                        // The hero casts the skill on the current target, like the game's own hero skill key.
+                        const uint32_t h = static_cast<uint32_t>(hero.number - 1);
+                        const uint32_t first = h < 3 ? GW::UI::ControlAction_Hero1Skill1 + h * 8 : GW::UI::ControlAction_Hero4Skill1 + (h - 3) * 8;
+                        const uint32_t action = first + static_cast<uint32_t>(i);
+                        GW::GameThread::Enqueue([action] { GW::UI::Keypress(static_cast<GW::UI::ControlAction>(action)); });
+                    }
+                    else if (right) {
+                        const uint32_t agent = hero.agent_id;
+                        const uint32_t slot = static_cast<uint32_t>(i);
+                        const bool forbid = !disabled;  // right click toggles: forbid, or allow again
+                        GW::GameThread::Enqueue([agent, slot, forbid] { GW::PartyMgr::SetHeroSkillDisabled(agent, slot, forbid); });
+                    }
                 }
             }
         }

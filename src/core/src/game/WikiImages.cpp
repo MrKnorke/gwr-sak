@@ -29,6 +29,7 @@ using Microsoft::WRL::ComPtr;
 struct Entry {
     enum class State { Queued, Ready, Failed } state = State::Queued;
     IDirect3DTexture9* texture = nullptr;
+    UINT width = 0, height = 0;
 };
 
 struct Decoded {
@@ -58,7 +59,7 @@ bool DecodeImage(IWICImagingFactory* wic, const std::string& bytes, Decoded& d)
     if (FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) return false;
     if (FAILED(decoder->GetFrame(0, &frame))) return false;
     if (FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, frame.Get(), &converted))) return false;
-    if (FAILED(converted->GetSize(&d.width, &d.height)) || !d.width || !d.height || d.width > 1024 || d.height > 1024) return false;
+    if (FAILED(converted->GetSize(&d.width, &d.height)) || !d.width || !d.height || d.width > 4096 || d.height > 4096) return false;
     d.bgra.resize(static_cast<size_t>(d.width) * d.height * 4);
     return SUCCEEDED(converted->CopyPixels(nullptr, d.width * 4, static_cast<UINT>(d.bgra.size()), d.bgra.data()));
 }
@@ -118,6 +119,8 @@ void CollectDone()
     for (const auto& d : done) {
         Entry& e = g_textures[d.name];
         e.texture = d.ok ? Upload(d) : nullptr;
+        e.width = d.width;
+        e.height = d.height;
         e.state = e.texture ? Entry::State::Ready : Entry::State::Failed;
     }
 }
@@ -140,6 +143,19 @@ ImTextureID Texture(const std::string& file_name)
     }
     g_cv.notify_one();
     return ImTextureID{};
+}
+
+ImVec2 Size(const std::string& file_name)
+{
+    const auto it = g_textures.find(file_name);
+    if (it == g_textures.end() || it->second.state != Entry::State::Ready) return {};
+    return ImVec2(static_cast<float>(it->second.width), static_cast<float>(it->second.height));
+}
+
+bool Failed(const std::string& file_name)
+{
+    const auto it = g_textures.find(file_name);
+    return it != g_textures.end() && it->second.state == Entry::State::Failed;
 }
 
 void Shutdown()

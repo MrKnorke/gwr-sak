@@ -1,221 +1,221 @@
 # GWR SAK
 
-**Swiss Army Knife for Guild Wars** – eine moderne Sammlung von Werkzeugen für Guild Wars (Reforged), die sich bedient wie GWToolbox++, technisch aber neu aufgebaut ist: ein Launcher mit Kacheln, eine Symbolleiste im Spiel auf **Strg+F12** und eigene Plugins als DLLs. Das **Healpad** aus der GWR-Hub-App (dort „Healbot“) ist als Tool eingebaut.
+**Swiss Army Knife for Guild Wars** – a modern collection of tools for Guild Wars (Reforged) that works like GWToolbox++ but is built from scratch: a launcher with tiles, an in-game toolbar on **Ctrl+F12**, and custom plugins as DLLs. The **Healpad** from the GWR Hub app (called "Healbot" there) is built in as a tool.
 
-## Bedienung
+## Usage
 
 ### Launcher (`GWR-SAK.exe`)
 
-- Alle Module und Plugins erscheinen als **Kacheln**. Oben **suchst** du nach Name, Beschreibung, Tag oder Kategorie, die **Filter-Chips** (Alle, Aktiv, Widgets, Fenster, Tools, Plugins) zeigen die Anzahl.
-- Der **Schalter** auf einer Kachel lädt das Modul ins Spiel oder entlädt es. Das **Leisten-Symbol** daneben legt fest, ob es in der Strg+F12-Leiste erscheint. Ein Klick auf die Kachel zeigt rechts die Details.
-- **GW-Launcher-Plugins**: Der kleine Import-Button oben rechts öffnet das Plugin-Fenster. *Import from GW Launcher* übernimmt alles aus `Dokumente\GW Launcher\plugin` (Texturmods `.tpf`/`.zip`, `.dll`) samt `gMod.dll`, *Browse files...* einzelne Dateien. Die Kopien liegen in `game-plugins\` im Einstellungsordner. Jedes Plugin erscheint als Kachel unter **Plugins** und wird dort ein- und ausgeschaltet. Aktive Plugins lädt **Play** automatisch: Gw.exe startet angehalten, `gMod.dll` (mit `modlist.txt`) und DLL-Plugins werden geladen, dann läuft das Spiel weiter, wie bei GW Launcher.
-- **Guild Wars**: Jeder laufende Client wird nach spätestens einer Sekunde angezeigt. **GWR SAK starten** lädt die Toolbox in diesen Client, **Unload** entfernt sie wieder sauber. Mit *Automatisch starten* passiert das bei jedem neuen Client von selbst, mit *Launcher nach Start schließen* verhält sich das Fenster wie der alte Toolbox-Launcher.
-- **Strg+F12-Leiste**: Vorschau der Symbole in ihrer Reihenfolge. Per Drag & Drop umsortieren, per Klick festlegen, was beim Spielstart sichtbar ist.
-- **Allgemein**: Hotkey der Leiste (Tastennamen wie im GWR Hub, z. B. `Strg+F12`, `alt+f11`), UI-Größe im Spiel, Namen unter den Symbolen.
-- Alle Änderungen werden sofort gespeichert und von laufenden Clients **live übernommen**. Umgekehrt sieht der Launcher, was im Spiel geändert wurde.
+- All modules and plugins appear as **tiles**. At the top you can **search** by name, description, tag or category; the **filter chips** (All, Enabled, Widgets, Windows, Tools, Plugins) show the count.
+- The **switch** on a tile loads the module into the game or unloads it. The **toolbar icon** next to it decides whether it appears in the Ctrl+F12 bar. Clicking the tile shows its details on the right.
+- **GW Launcher plugins**: the small import button at the top right opens the plugin window. *Import from GW Launcher* takes everything from `Documents\GW Launcher\plugin` (texture mods `.tpf`/`.zip`, `.dll`) including `gMod.dll`; *Browse files...* adds single files. The copies are stored in `game-plugins\` in the settings folder. Each plugin appears as a tile under **Plugins** and is switched on and off there. **Play** loads enabled plugins automatically: Gw.exe starts suspended, `gMod.dll` (with `modlist.txt`) and DLL plugins are loaded, then the game resumes, just like GW Launcher.
+- **Guild Wars**: every running client shows up within a second. **Start GWR SAK** loads the toolbox into that client, **Unload** removes it cleanly. With *Start automatically* this happens for every new client on its own; with *Close launcher after start* the window behaves like the old toolbox launcher.
+- **Ctrl+F12 bar**: preview of the icons in their order. Reorder them by drag & drop; click to choose what is visible when the game starts.
+- **General**: hotkey of the bar (key names as in the GWR Hub, e.g. `Strg+F12`, `alt+f11`), in-game UI scale, names under the icons.
+- All changes are saved immediately and **picked up live** by running clients. In turn, the launcher sees what was changed in the game.
 
-Kommandozeile im Stil des alten Launchers:
+Command line in the style of the old launcher:
 
 ```powershell
-.\GWR-SAK.exe --inject            # in alle Clients laden, Fehler als Meldung
-.\GWR-SAK.exe --inject --pid 1234 # nur in diesen Client
-.\GWR-SAK.exe --quiet             # wie --inject, ohne Meldungsfenster
+.\GWR-SAK.exe --inject            # load into all clients, errors as a message box
+.\GWR-SAK.exe --inject --pid 1234 # only into this client
+.\GWR-SAK.exe --quiet             # like --inject, without message boxes
 ```
 
-### Im Spiel
+### In game
 
-- **Strg+F12** blendet oben am Bildschirmrand die Leiste mit den Symbolen aller aktiven Module ein (**Esc** oder erneut Strg+F12 schließt sie).
-  - **Klick** auf ein Symbol: Widget ein-/ausblenden bzw. Fenster öffnen/schließen. Hervorgehoben = sichtbar.
-  - **Rechtsklick**: Einstellungen dieses Moduls.
-  - **Zahnrad**: Einstellungsfenster mit denselben Kacheln wie im Launcher, plus den Einstellungen jedes Moduls.
-- Solange die Leiste offen ist, lassen sich **Widgets verschieben** (Umrandung sichtbar). Ist sie zu, lassen Widgets jeden Klick zum Spiel durch.
-- Bei ausgeblendeter Spiel-UI (Strg+Shift+H) und in Zwischensequenzen ist auch GWR SAK ausgeblendet.
-- Module, die im Spiel handeln (Healpad), pausieren automatisch in **PvP**, auf Ladebildschirmen und in der Charakterauswahl.
+- **Ctrl+F12** shows the bar with the icons of all enabled modules at the top of the screen (**Esc** or Ctrl+F12 again closes it).
+  - **Click** an icon: show/hide a widget or open/close a window. Highlighted = visible.
+  - **Right-click**: settings of that module.
+  - **Gear**: settings window with the same tiles as in the launcher, plus the settings of every module.
+- While the bar is open, **widgets can be moved** (outline visible). When it is closed, widgets pass every click through to the game.
+- When the game UI is hidden (Ctrl+Shift+H) and during cutscenes, GWR SAK is hidden too.
+- Modules that act in the game (Healpad) pause automatically in **PvP**, on loading screens and in character select.
 
-### Sprache und Texturmods
+### Language and texture mods
 
-- Die Oberfläche ist **Deutsch und Englisch**.
-- Mitgeliefert (als dauerhafte Launcher-Plugins): vier Texturmods samt `gMod.dll`, darunter Minimalus UI v2.1 und die **GWR-Erweiterung** dazu (stellt Elemente um, die Minimalus unverändert lässt, z. B. den Waffensatz-Slot).
+- The interface is available in **German and English**.
+- Bundled (as permanent launcher plugins): four texture mods including `gMod.dll`, among them Minimalus UI v2.1 and its **GWR extension** (restyles elements that Minimalus leaves unchanged, e.g. the weapon set slot).
 
-### Module
+### Modules
 
-Nach Kategorien geordnet. „Art“ ist die Kachel-Kategorie im Launcher (Widget, Fenster, Tool).
+Grouped by category. "Type" is the tile category in the launcher (Widget, Window, Tool).
 
-#### Zeit und Läufe
+#### Time and runs
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Clock** | Widget | Uhrzeit, 12/24 h, optional Sekunden |
-| **Instance Timer** | Widget | Zeit seit Betreten der Karte (Run-Timer) |
-| **Objective Timer** | Fenster | Zeiten je Missionsziel (Start/Ende/Dauer) für DoA, FoW, UW, Deep, Urgoz, Dungeons und ToPK, Verlauf früherer Runs (gespeichert unter `runs`), Klick sendet die Zeiten in den Gruppenchat, optional eigenes Fenster für den aktuellen Run und automatisches /age; kein LiveSplit |
-| **Countdown & Stopwatch** | Fenster | Timer aus dem GWR Hub: Presets 30s–30m, ±-Schritte, Ton alle 30 s und bei 00:00 |
-| **Vanquish** | Widget | Besiegte und verbleibende Gegner beim Vanquishen im Hard Mode |
-| **History** | Fenster | Datierte Liste aller abgeschlossenen Missionen, Hard-Mode-Clears, Vanquishes, Dungeons und Quests, gespeichert in `Dokumente\Guild Wars` neben dem Templates-Ordner |
+| **Clock** | Widget | Time of day, 12/24 h, optional seconds |
+| **Instance Timer** | Widget | Time since entering the map (run timer) |
+| **Objective Timer** | Window | Times per mission objective (start/end/duration) for DoA, FoW, UW, Deep, Urgoz, dungeons and ToPK, history of previous runs (stored under `runs`), click sends the times to party chat, optional separate window for the current run and automatic /age; no LiveSplit |
+| **Countdown & Stopwatch** | Window | Timer from the GWR Hub: presets 30s–30m, ± steps, sound every 30 s and at 00:00 |
+| **Vanquish** | Widget | Defeated and remaining foes while vanquishing in Hard Mode |
+| **History** | Window | Dated list of all completed missions, Hard Mode clears, vanquishes, dungeons and quests, stored in `Documents\Guild Wars` next to the Templates folder |
 
-#### Kampf, Ziel und Skills
+#### Combat, target and skills
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Target** | Widget | HP des Ziels in %, absolut wenn bekannt, Balken; Gegenstände und Objekte mit Namen |
-| **Distance** | Widget | Entfernung zum Ziel in % des Kompassradius und in Spieleinheiten, Farbe je Reichweite (angrenzend, nah, Bereich, Hörweite, Zauber, Geist) |
-| **Target Info** | Fenster | Ziel im Guild Wars Wiki: Infobox, Skills mit Icons, Drops, Rüstung, Notizen |
-| **Skillbar** | Widget | Recharge-Zeiten auf der Skillleiste, Färbung nach Restdauer des Effekts, optionaler Effekt-Monitor je Skill |
-| **Effect Durations** | Widget | Restzeit auf den Effekt-Icons, Timer für eigene Geister (Bloodsong, Pain, Vampirism …), Vanquish-Zähler auf dem Hard-Mode-Icon, Korrektur der Aspekte (Urgoz/Deep) |
-| **Skill Monitor** | Widget | Die letzten Skills jedes Gruppenmitglieds neben dem Gruppenfenster, Rahmen nach Ausgang (fertig, wirkt, abgebrochen, unterbrochen), Wirkbalken für lange Zauber |
-| **Damage** | Widget | Schaden und Heilung je Gruppenmitglied als Balken am Gruppenfenster, DPS, `/dmg` Rangliste |
-| **Party Statistics** | Fenster | Wie oft jedes Gruppenmitglied welchen Skill im Lauf benutzt hat (Anzahl und Prozent), Strg+Klick oder `/skillstats [reset \| <Mitglied> [<Skill>]]` postet es im Gruppenchat |
-| **Alerting** | Tool | Bildschirm-Hinweise zum eigenen Charakter: roter Rand, wenn du Schaden bekommst; leicht rote Tönung unter 66 % Leben, dunkelrote unter 33 %; kurzes blaues Aufleuchten, wenn die Energie unter 50 % fällt. Farben (mit Deckkraft), Schwellen und Dauer einstellbar, Test-Knöpfe in den Einstellungen |
-| **Alcohol** | Widget | Restzeit der aktuellen Alkoholstufe (Lunars und Salate werden herausgefiltert) |
+| **Target** | Widget | Target HP in %, absolute when known, bar; items and objects with names |
+| **Distance** | Widget | Distance to the target in % of the compass radius and in game units, color by range (adjacent, nearby, area, earshot, spellcast, spirit) |
+| **Target Info** | Window | Target in the Guild Wars Wiki: infobox, skills with icons, drops, armor, notes |
+| **Skillbar** | Widget | Recharge times on the skill bar, coloring by remaining effect duration, optional effect monitor per skill |
+| **Effect Durations** | Widget | Remaining time on effect icons, timers for your own spirits (Bloodsong, Pain, Vampirism …), vanquish counter on the Hard Mode icon, aspect correction (Urgoz/Deep) |
+| **Skill Monitor** | Widget | The latest skills of each party member next to the party window, border by outcome (finished, casting, cancelled, interrupted), cast bar for long spells |
+| **Damage** | Widget | Damage and healing per party member as bars on the party window, DPS, `/dmg` ranking |
+| **Party Statistics** | Window | How often each party member used which skill during the run (count and percent); Ctrl+click or `/skillstats [reset \| <member> [<skill>]]` posts it to party chat |
+| **Alerting** | Tool | On-screen cues about your own character: red border when you take damage; light red tint below 66 % health, dark red below 33 %; short blue flash when energy drops below 50 %. Colors (with opacity), thresholds and duration are adjustable, test buttons in the settings |
+| **Alcohol** | Widget | Remaining time of the current alcohol level (Lunars and salads are filtered out) |
 
-#### Gruppe und Helden
+#### Party and heroes
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Healpad** | Tool | Raster aus dem GWR Hub, siehe unten |
-| **Bonds** | Widget | Gehaltene Verzauberungen und Refrains je Gruppenmitglied neben dem Gruppenfenster; Klick wirkt, erneuter Klick entfernt |
-| **HeroBoard** | Fenster | Alle Helden untereinander: Leben, Energie, Status und Skills, so viel das Fenster Platz hat (eine Zeile je Held, das Layout des Spiels mit Status an der Seite oder Status nach Zuständen/Hexen und Buffs sortiert). Verhalten aller Helden auf einmal setzen |
-| **Hero Builds** | Fenster | Heldenteams: Helden hinzufügen, Templates laden, Verhalten setzen, Normal/Hard Mode |
-| **Compact Party Window** | Tool | Spart Platz im Gruppenfenster: blendet Titel, Normal-/Hard-Mode-Knöpfe sowie Kick-, Verlassen-, Betreten- und Suchen-Knöpfe aus. Gedacht für die Minimalus-UI-GWR-Erweiterung |
-| **SocialNetwork** | Fenster | Die Freundesliste wie ein Messenger: Online-Status, Charakter und Karte je Freund, Knöpfe für Flüstern, Gruppeneinladung und Entfernen. Freunde suchen und hinzufügen, Spieler ignorieren und die Ignorierliste verwalten, eigenen Status setzen, gängige Chatbefehle (/ff, /stuck, /age …) per Sprechblase. Enthält den **Dungeon Finder** (Kompass-Button in der Kopfzeile): Liste der Dungeons und der heutigen Zaishen Mission/Bounty/Vanquish; ein Klick reist in den Außenposten, in dem sich Gruppen dafür treffen, und postet dort auf Englisch im lokalen und im Bündnis-Chat, dass du eine Gruppe suchst (Text, Kanäle und Distrikt einstellbar, optional [HM]). Ebenso der **Handelschat** (Handels-Button daneben): Live-Handelschat aus Kamadan oder Ascalon von kamadan.gwtoolbox.com als Ansicht im selben Fenster, durchsuchbar (`/trade <Text>`), mit optionalen Warnungen für Stichwörter im Spielchat |
+| **Healpad** | Tool | Grid from the GWR Hub, see below |
+| **Bonds** | Widget | Maintained enchantments and refrains per party member next to the party window; click casts, click again removes |
+| **HeroBoard** | Window | All heroes stacked: health, energy, status and skills, as much as the window has room for (one row per hero, the game's layout with status on the side, or status sorted by conditions/hexes and buffs). Set the behavior of all heroes at once |
+| **Hero Builds** | Window | Hero teams: add heroes, load templates, set behavior, Normal/Hard Mode |
+| **Compact Party Window** | Tool | Saves space in the party window: hides the title, Normal/Hard Mode buttons, and the kick, leave, enter and search buttons. Meant for the Minimalus UI GWR extension |
+| **SocialNetwork** | Window | The friends list like a messenger: online status, character and map per friend, buttons for whisper, party invite and remove. Search and add friends, ignore players and manage the ignore list, set your own status, common chat commands (/ff, /stuck, /age …) via a speech bubble. Includes the **Dungeon Finder** (compass button in the header): list of dungeons and today's Zaishen Mission/Bounty/Vanquish; one click travels to the outpost where groups meet for it and posts in English in local and alliance chat that you are looking for a group (text, channels and district adjustable, optional [HM]). Likewise the **trade chat** (trade button next to it): live trade chat from Kamadan or Ascalon via kamadan.gwtoolbox.com as a view in the same window, searchable (`/trade <text>`), with optional alerts for keywords in game chat |
 
-#### Builds und Charakter
+#### Builds and character
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Builds** | Fenster | Team-Builds: in den Gruppenchat posten, laden, Pcons je Build, Import `[Name;Code]` aus der Zwischenablage |
-| **Build Library** | Fenster | Durchsucht und verwaltet die Skill-Vorlagen im Templates-Ordner des Spiels: Ordner, Suche nach Name oder Skill, Filter nach Primär-/Sekundärprofession, PvE/PvP/Hero, Favorit/Meta/Testing (Zusatzdaten je Ordner in einer JSON). Mit Zufallsgenerator: würfelt einen Build für dich oder einen Helden aus deinen freigeschalteten Professionen und bekannten Skills (Max-Schaden-Waffe aus den Taschen, Attributsverteilung nach Wiki-Tabelle, Elite-Skill auf Platz 1), legt die Waffe an und lädt die Vorlage |
-| **Hall of Monuments** | Fenster | Zeigt die Denkmal-Widmungen eines Charakters (Devotion, Valor, Resilience, Fellowship, Honor) mit den Punkten, die sie geben, von hom.guildwars2.com; Export als HoM-Code oder Link zum HoM-Rechner |
-| **Notes** | Fenster | Eigene Notizen, automatisch gespeichert |
+| **Builds** | Window | Team builds: post to party chat, load, pcons per build, import `[Name;Code]` from the clipboard |
+| **Build Library** | Window | Browses and manages the skill templates in the game's Templates folder: folders, search by name or skill, filter by primary/secondary profession, PvE/PvP/Hero, favorite/meta/testing (extra data per folder in a JSON file). With a random generator: rolls a build for you or a hero from your unlocked professions and known skills (max-damage weapon from your bags, attribute spread from the wiki table, elite skill in slot 1), equips the weapon and loads the template |
+| **Hall of Monuments** | Window | Shows a character's monument dedications (Devotion, Valor, Resilience, Fellowship, Honor) with the points they give, from hom.guildwars2.com; export as HoM code or link to the HoM calculator |
+| **Notes** | Window | Your own notes, saved automatically |
 
-#### Karten und Navigation
+#### Maps and navigation
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Minimap** | Widget | Ersetzt den Kompass des Spiels (der dabei ausgeblendet wird): begehbares Gebiet, Agenten nach Art, Reichweitenkreise, Pings und Zeichnungen der Gruppe (Klick pingt, Ziehen zeichnet, beides an die Gruppe), Quest-Markierung und Heldenflaggen, Kreise gegnerischer (optional eigener) Flächeneffekte, eigene Markierungen und Linien je Karte (Umschalt+Klick / Umschalt+Ziehen), Weg zur aktiven Quest-Markierung, Kameradrehung, Mausrad-Zoom, Klick zum Anvisieren |
-| **Mission Map** | Widget | Missionskarte (U): Agenten, Kompassradius, Klick zum Anvisieren, begehbares Gelände (Rest abgedunkelt, Rand umrandet), eigene Routen je Karte per Rechtsklick, Linie zur aktiven Quest-Markierung entlang des kürzesten begehbaren Wegs (Wegfindung wie GWToolbox) |
-| **World Map** | Widget | Weltkarte (M) mit GWToolbox' World Map und Cartographer vereint: alle Außenposten und Gebiete aufgedeckt; noch nicht erkundete Felder des Kontinents (plus nur per Tor-Glitch bzw. gar nicht erkundbare), Erkundung in % je Gebiet und Kontinent, auf der aktuellen Karte die lohnenden Standfelder mit Weg zum besten; begehbares Gelände aller Missionen (optional aller Gebiete) direkt aus `Gw.dat`; Elite-Skill-Bosse als Skill-Icons nach Profession/Kampagne mit allen erbeutbaren Skills und Drops (Wiki); grüne (einzigartige) Gegenstände je Gebiet und am Boss; Questgeber mit „!“ (pro Charakter gemerkt); alle Questziele des Logs (genau, zuletzt gesehen oder Zielgebiet) mit Weg zur aktiven Quest, Klick = aktive Quest; Reiseportale, Routen aus der Mission Map, Ortsnamen, gesperrte Gebiete, eigene Position, Strg+Klick reist; die monatlichen Nightfall-Schatztruhen (pro Charakter: zuletzt geöffnet im Tooltip); Panel auf der Karte mit Ebenen und Suche (Skill, Boss, Gegenstand, Gebiet); eigene Marker per Shift+Klick (auf einen Ort, ein Elite-Skill-Icon oder einen grünen Ring; Shift+Klick auf den Marker entfernt ihn; auch über Rechtsklick-Menü und Klick auf einen Suchtreffer), im Panel als Tabelle mit Gebiet, Elite-Skill und Gegenständen |
-| **easyQuest** | Fenster | Alle Quests als eine Route wie ein Navi: beste Reihenfolge durch den nächsten Wegpunkt jeder Quest (laufen auf der Karte, zu Fuß über Grenzen oder Reisen zum Außenposten, Knopf „Travel“), neu geplant bei jedem Quest-Update und Kartenwechsel. Questgeber (NPCs mit „!“) werden eingeplant: in der Stadt alle zuerst, unterwegs die mit kleinem Umweg (einstellbar). Die nächste Station wird zur aktiven Quest (Weg auf Minimap/Mission Map), ein Widget zeigt Richtung, Restzeit und Gesamtzeit. In Missionen führt es von Ziel zu Ziel inklusive Bonus: Das Spiel kennt keine Positionen der Missionsziele, deshalb zeichnet easyQuest deinen Weg und die Orte der erledigten Ziele auf, behält je Mission den besten Lauf (mit Bonus vor ohne) und führt den nächsten Lauf daran entlang. Mit eigenen Markern auf der Weltkarte führt es stattdessen zu diesen, immer zuerst zum nächsten; eingeplant werden dann nur Ruf-Buffs (Sunspear-/Lightbringer-Kopfgelder, Kurzick-/Luxon-Segen, Eye-of-the-North-Segen), keine Quests oder Questgeber. Ein Marker gilt als erreicht, sobald du in seiner Nähe bist (ein Elite-Marker auch, wenn der Skill gelernt ist) |
-| **Travel** | Fenster | Außenposten suchen, Distrikt, Favoriten, Neuversuch bei vollem Distrikt, Zaishen-Knöpfe, Urgoz/Deep per Passierschein, nächster Außenposten, `/tp <Name oder Alias> [ae/ee/de/…]`, `/tp outpost\|zm\|zb\|zv\|zc\|urgoz\|deep\|stop`, `/zm travel` |
-| **Daily Quests** | Fenster | Zaishen Mission/Bounty/Combat/Vanquish, Wanted, Vanguard, Nicholas, Wochenboni für die nächsten Tage; `/zm /zb /zc /zv /nicholas /weekly [tomorrow]` |
+| **Minimap** | Widget | Replaces the game's compass (which is hidden): walkable area, agents by type, range circles, party pings and drawings (click pings, drag draws, both sent to the party), quest marker and hero flags, circles for enemy (optionally your own) area effects, custom markers and lines per map (Shift+click / Shift+drag), path to the active quest marker, camera rotation, mouse wheel zoom, click to target |
+| **Mission Map** | Widget | Mission map (U): agents, compass radius, click to target, walkable terrain (rest dimmed, edge outlined), custom routes per map via right-click, line to the active quest marker along the shortest walkable path (pathfinding like GWToolbox) |
+| **World Map** | Widget | World map (M) combining GWToolbox's World Map and Cartographer: all outposts and areas revealed; unexplored tiles of the continent (plus those only explorable via gate glitch or not at all), exploration in % per area and continent, on the current map the worthwhile standing spots with a path to the best one; walkable terrain of all missions (optionally all areas) straight from `Gw.dat`; elite skill bosses as skill icons by profession/campaign with all capturable skills and drops (wiki); green (unique) items per area and at the boss; quest givers with "!" (remembered per character); all quest objectives of the log (exact, last seen or target area) with a path to the active quest, click = active quest; travel portals, routes from the Mission Map, place names, locked areas, your own position, Ctrl+click travels; the monthly Nightfall treasure chests (per character: last opened in the tooltip); panel on the map with layers and search (skill, boss, item, area); custom markers via Shift+click (on a location, an elite skill icon or a green ring; Shift+click on the marker removes it; also via right-click menu and clicking a search result), listed in the panel as a table with area, elite skill and items |
+| **easyQuest** | Window | All quests as one route, like a sat nav: best order through the next waypoint of each quest (walking on the map, on foot across borders, or travelling to the outpost, "Travel" button), replanned on every quest update and map change. Quest givers (NPCs with "!") are planned in: in town all of them first, on the road those with a small detour (adjustable). The next stop becomes the active quest (path on Minimap/Mission Map); a widget shows direction, remaining time and total time. In missions it guides you from objective to objective including the bonus: the game does not know the positions of mission objectives, so easyQuest records your path and the locations of completed objectives, keeps the best run per mission (with bonus over without) and guides the next run along it. With custom markers on the World Map it guides you to those instead, always to the nearest first; only reputation buffs (Sunspear/Lightbringer bounties, Kurzick/Luxon blessings, Eye of the North blessings) are planned in then, no quests or quest givers. A marker counts as reached once you are near it (an elite marker also once the skill is learned) |
+| **Travel** | Window | Search outposts, district, favorites, retry when the district is full, Zaishen buttons, Urgoz/Deep via passage scroll, nearest outpost, `/tp <name or alias> [ae/ee/de/…]`, `/tp outpost\|zm\|zb\|zv\|zc\|urgoz\|deep\|stop`, `/zm travel` |
+| **Daily Quests** | Window | Zaishen Mission/Bounty/Combat/Vanquish, Wanted, Vanguard, Nicholas, weekly bonuses for the coming days; `/zm /zb /zc /zv /nicholas /weekly [tomorrow]` |
 
-#### Inventar und Handel
+#### Inventory and trade
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Inventory Manager** | Fenster | Inventarübersicht (`/inventory`): alle Taschen, alle Truhenfächer, das Materiallager oder alles zusammen in einem großen Raster mit Item-Icons aus `Gw.dat`, Suche und Gesamtwert. Je Item: Händlerwert, Kamadan-Händlerpreis (Materialien, Runen, Insignien), Wiederverwertungs-Materialien, Nicholas the Traveler und die Sammler aus dem Wiki (Ort, was sie nehmen und geben) als Links. Strg+Klick verschiebt zwischen Taschen und Truhe (Strg+Umschalt+Klick: Anzahl wählen), „Kit in der Hand behalten“: einmal mit dem Kit wiederverwerten, danach jedes angeklickte Item, Rechtsklick oder Esc beendet; Strg+Klick auf ein Wiederverwertungskit verwertet alles Angehakte, `/sort [storage]` sortiert |
-| **Account Inventory** | Fenster | Merkt sich die Items aller Charaktere und der Truhe; alles auf einmal durchsuchen |
-| **Market** | Fenster | Artikel und Kauf-/Verkaufsangebote von gwmarket.net, live, mit Favoriten |
-| **Pcons** | Fenster | Hält gewählte Verbrauchsgüter aktiv (Cons, Süßigkeiten, Alkohol, Lunars, Stadt-Speedboost, XP-Rollen), füllt im Außenposten aus der Truhe nach, Auswahl pro Charakter |
+| **Inventory Manager** | Window | Inventory overview (`/inventory`): all bags, all storage panes, the material storage or everything together in one large grid with item icons from `Gw.dat`, search and total value. Per item: merchant value, Kamadan trader price (materials, runes, insignias), salvage materials, Nicholas the Traveler and the collectors from the wiki (location, what they take and give) as links. Ctrl+click moves between bags and storage (Ctrl+Shift+click: choose amount); "Keep the salvage kit in hand": salvage once with the kit, then every item you click, right-click or Esc ends it; Ctrl+click on a salvage kit salvages everything checked, `/sort [storage]` sorts |
+| **Account Inventory** | Window | Remembers the items of all characters and the storage; search everything at once |
+| **Market** | Window | Items and buy/sell offers from gwmarket.net, live, with favorites |
+| **Pcons** | Window | Keeps selected consumables active (cons, sweets, alcohol, lunars, town speed boost, XP scrolls), refills from storage in outposts, selection per character |
 
-#### Welt-Overlays
+#### World overlays
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Danger Rings** | Widget | Gegnerische Flächeneffekte (Meteorschauer, Feuersturm, Mahlstrom, Chaossturm, Lavafontäne, Fallen …) als pulsierende Warnkreise auf dem Boden der Spielwelt; eigene AoE optional in Grün |
-| **Skill Range Rings** | Widget | Beim Überfahren eines Skills dessen Reichweite als Ring auf dem Boden: AoE-Radius (bei gezielten Zaubern am Ziel), Hörweite für Rufe, Geisterreichweite für Rituale |
-| **Loot Beacons** | Widget | Lichtsäule mit pulsierenden Ringen auf Drops, ausgewählt nach Seltenheit, Kamadan-Händlerpreis (zwei Schwellen) oder eigenen Namensregeln (Text oder `/Regex/`) |
+| **Danger Rings** | Widget | Enemy area effects (Meteor Shower, Fire Storm, Maelstrom, Chaos Storm, Lava Font, traps …) as pulsing warning circles on the ground of the game world; your own AoE optionally in green |
+| **Skill Range Rings** | Widget | While hovering a skill, its range as a ring on the ground: AoE radius (for targeted spells at the target), earshot for shouts, spirit range for rituals |
+| **Loot Beacons** | Widget | Light pillar with pulsing rings on drops, selected by rarity, Kamadan trader price (two thresholds) or custom name rules (text or `/regex/`) |
 
-#### Komfort und Steuerung
+#### Convenience and controls
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Hotkeys** | Fenster | Eigene Tasten/Maustasten: Chat, Item, Buff ab/an, NPC anvisieren, Laufen, Dialog, Modul zeigen, Pcons, Build, Helden flaggen, Ausrüstung anlegen, Spieltasten senden, Tier-Befehle, Gruppen an/aus; Bedingung „in Reichweite eines NPCs“; Hotkeys lassen sich in Gruppen ordnen |
+| **Hotkeys** | Window | Custom keys/mouse buttons: chat, item, drop/use buff, target NPC, move, dialog, show module, pcons, build, flag heroes, equip gear, send game keys, pet commands, groups on/off; condition "in range of an NPC"; hotkeys can be organized in groups |
 | **Chat Commands** | Tool | `/chest /deposit /withdraw /dialog /target /dropbuff /hm /nm /tick /enter /leave /load /scwiki /resize /fps /show /hide /gwr`, `/gwrhelp` |
-| **cutSkip** | Tool | Überspringt Zwischensequenzen automatisch (`GetIsInCinematic` → `SkipCinematic`), einmal pro Sequenz, optional nach einstellbarer Verzögerung und mit Hinweis. In einer Gruppe ist das deine Stimme zum Überspringen. Knopf „Jetzt überspringen“ in den Einstellungen |
-| **UI Storage** | Fenster | Speichert Position und Größe der Spielfenster (die Fenster-Einträge der Interface-Einstellungen, `GetWindowPosition`/`SetWindowPosition`, wie GWToolbox) und der GWR-Fenster und -Widgets als benannte Layouts und lädt sie wieder: per Klick, Doppelklick oder `/uistorage <Name>`; `/uistorage save <Name>` speichert. Je Layout wählbar, welche Fenster es wiederherstellt; optional auch, welche Spielfenster offen sind |
+| **cutSkip** | Tool | Skips cutscenes automatically (`GetIsInCinematic` → `SkipCinematic`), once per cutscene, optionally after an adjustable delay and with a notice. In a party this is your vote to skip. "Skip now" button in the settings |
+| **UI Storage** | Window | Saves position and size of the game windows (the window entries of the interface settings, `GetWindowPosition`/`SetWindowPosition`, like GWToolbox) and of the GWR windows and widgets as named layouts and loads them again: by click, double-click or `/uistorage <name>`; `/uistorage save <name>` saves. Per layout you choose which windows it restores; optionally also which game windows are open |
 
-#### Info und Diagnose
+#### Info and diagnostics
 
-| Modul | Art | Inhalt |
+| Module | Type | Contents |
 |---|---|---|
-| **Info** | Tool | Karte, Distrikt, Positionen, IDs (Klick kopiert) |
-| **Latency** | Widget | Aktueller und durchschnittlicher Ping, `/ping` postet ihn im Gruppenchat |
-| **Server Info** | Widget | IP-Adresse des Spielservers und sein Standort (ipapi.co, Ersatz ipwho.is; je Server gemerkt) |
-| **Texture Recorder** | Tool | Findet den Texmod-Hash (`GW.EXE_0x….dds`) von allem auf dem Bildschirm, auch in der Charakterauswahl, und speichert die Textur als `.dds` – zum Bauen eigener Texturmods |
+| **Info** | Tool | Map, district, positions, IDs (click copies) |
+| **Latency** | Widget | Current and average ping, `/ping` posts it to party chat |
+| **Server Info** | Widget | IP address of the game server and its location (ipapi.co, fallback ipwho.is; remembered per server) |
+| **Texture Recorder** | Tool | Finds the texmod hash (`GW.EXE_0x….dds`) of anything on screen, including character select, and saves the texture as `.dds` – for building your own texture mods |
 
-Eigene Module von GWR SAK sind Healpad, HeroBoard, Build Library, SocialNetwork (mit Dungeon Finder), History, Hall of Monuments, easyQuest, Account Inventory, Alerting, cutSkip, Compact Party Window und Texture Recorder; die übrigen sind Portierungen der gleichnamigen GWToolbox++-Features. Gegenüber dem Original fehlt noch:
+GWR SAK's own modules are Healpad, HeroBoard, Build Library, SocialNetwork (with Dungeon Finder), History, Hall of Monuments, easyQuest, Account Inventory, Alerting, cutSkip, Compact Party Window and Texture Recorder; the rest are ports of the GWToolbox++ features of the same name. Still missing compared to the original:
 
-- **Skill-Icons**: werden wie bei GWToolbox aus `Gw.dat` gelesen (Bonds, Target Info, Party Statistics, World Map). Solange ein Icon lädt oder nicht gelesen werden kann, steht dort eine Kachel mit Kürzel (z. B. „PB“) in Professionsfarbe.
-- **Effect Durations**: Geister-Timer erscheinen als eigene Icon-Reihe unter den Effekten statt als Effekt-Icons im Spiel (dafür fehlt `AddCustomEffect` in dieser GWCA-Version).
-- **Builds**: kein Reroll auf einen anderen Charakter, keine Skill-Sperren für Helden, kein Import der GWToolbox-Builddateien.
-- **Damage**: keine Aufschlüsselung des Zustandsschadens.
-- **Party Statistics**: gezählt wird jede Aktivierung, wie bei GWToolbox auch unterbrochene.
-- **Minimap**: eigene ImGui-Darstellung statt GWToolbox' Direct3D-Renderer; eigene Markierungen sind Kreise und Linien (keine Polygone, nicht auf dem Gelände der Spielwelt); keine Schattenschritt-/Recall-Linie, kein Flaggen per Minimap.
-- **Danger Rings, Skill Range Rings, Loot Beacons**: feste D3D9-Pipeline statt GWToolbox' Shadern (Ausblenden mit der Entfernung auf der CPU); Gelände-Anpassung nur über Heightfield und begehbare Ebenen, ohne GWToolbox' Index der Objekt-Oberflächen (Geländer, Kisten); Loot-Ringe als Geometrie statt Textur aus `Gw.dat`; keine Preise aus der Pre-Searing-Tabelle.
-- **Mission Map**: Gelände und Routen per ImGui statt Direct3D; keine Minimap-Ebenen (Pings, Effekte), keine eigenen Quest-Markierungen. Die Wegfindung zur Quest-Markierung kennt keine Teleporter und Reiseportale innerhalb eines Gebiets und keine Wege in andere Gebiete; geschlossene Tore umgeht sie.
-- **World Map**: „bereits erbeutet“ wird nur für die eigenen Professionen erkannt; Portale eines Gebiets erscheinen erst, nachdem du es einmal mit GWR SAK betreten hast; keine gebietsübergreifende Wegfindung. Erkundete Felder kennt das Spiel nur für den Kontinent, auf dem du gerade bist; welche Felder überhaupt erkundbar sind, stammt aus den mit GWToolbox' Cartographer gebackenen Daten (`CartographyData.h`). Questgeber meldet das Spiel nur für NPCs in deiner Nähe: ein Questgeber erscheint, sobald der Charakter einmal im Gebiet war, und verschwindet, wenn er ihn ohne „!“ sieht – eine Liste aller Quests mit Voraussetzungen gibt es nicht. Questziele in anderen Gebieten sind genau, wenn du mit der Quest schon dort warst, sonst steht der Stern am Zielgebiet. Die Grünen stammen aus den Wiki-Listen „unique items by drop location“ (`scripts/make-green-items.py`); jeder Boss, der eins droppt, bekommt einen grünen Ring an seinem Platz: genau, wenn er in der Elite-Boss-Liste steht oder einmal mit GWR SAK gesehen wurde, sonst ungefähr nach der Gebietskarte im Wiki (`<Gebiet>/Map`, `scripts/data/green-items/boss_spots.tsv`), die an Elite-Bossen und Außenposten ausgerichtet wird. Truhen und normale Gegner bleiben ein Zähler am Gebiet. Die Wege der Missionen sind das begehbare Gelände der Karte, keine geplante Route.
-- **Market**: nur Stöbern, kein eigener Shop.
-- **Inventory Manager**: kein Verkaufen/Identifizieren in Massen, keine Kontextmenüs im Inventar des Spiels; Item-Icons, die nicht als ATEX-Bild in `Gw.dat` liegen, erscheinen als Kürzel; Truhenfächer aus einem früheren Außenpostenbesuch werden nur bis zum Neuladen gemerkt.
-- **Chat Commands**: von den rund 50 GWToolbox-Befehlen sind die gängigsten übernommen (Liste mit `/gwrhelp`).
+- **Skill icons**: read from `Gw.dat` like in GWToolbox (Bonds, Target Info, Party Statistics, World Map). While an icon is loading or cannot be read, a tile with an abbreviation (e.g. "PB") in the profession color is shown instead.
+- **Effect Durations**: spirit timers appear as a separate row of icons below the effects instead of as effect icons in the game (this GWCA version lacks `AddCustomEffect`).
+- **Builds**: no reroll to another character, no skill locks for heroes, no import of GWToolbox build files.
+- **Damage**: no breakdown of condition damage.
+- **Party Statistics**: every activation is counted, including interrupted ones, as in GWToolbox.
+- **Minimap**: own ImGui rendering instead of GWToolbox's Direct3D renderer; custom markers are circles and lines (no polygons, not on the terrain of the game world); no shadow step/Recall line, no flagging via the minimap.
+- **Danger Rings, Skill Range Rings, Loot Beacons**: fixed-function D3D9 pipeline instead of GWToolbox's shaders (distance fade on the CPU); terrain fitting only via heightfield and walkable planes, without GWToolbox's index of object surfaces (railings, crates); loot rings as geometry instead of a texture from `Gw.dat`; no prices from the Pre-Searing table.
+- **Mission Map**: terrain and routes via ImGui instead of Direct3D; no minimap layers (pings, effects), no custom quest markers. Pathfinding to the quest marker does not know teleporters and travel portals within an area or paths into other areas; it routes around closed gates.
+- **World Map**: "already captured" is only detected for your own professions; an area's portals only appear after you have entered it once with GWR SAK; no cross-area pathfinding. The game only knows explored tiles for the continent you are currently on; which tiles are explorable at all comes from the data baked with GWToolbox's Cartographer (`CartographyData.h`). The game only reports quest givers for NPCs near you: a quest giver appears once the character has been in the area, and disappears when the character sees it without "!" – there is no list of all quests with prerequisites. Quest objectives in other areas are exact if you have been there with the quest already, otherwise the star sits on the target area. The greens come from the wiki lists "unique items by drop location" (`scripts/make-green-items.py`); every boss that drops one gets a green ring at its spot: exact if it is in the elite boss list or has been seen once with GWR SAK, otherwise approximate from the area map in the wiki (`<Area>/Map`, `scripts/data/green-items/boss_spots.tsv`), aligned to elite bosses and outposts. Chests and regular foes remain a counter on the area. Mission paths are the walkable terrain of the map, not a planned route.
+- **Market**: browsing only, no shop of your own.
+- **Inventory Manager**: no bulk selling/identifying, no context menus in the game's inventory; item icons that are not stored as ATEX images in `Gw.dat` appear as abbreviations; storage panes from an earlier outpost visit are only remembered until reload.
+- **Chat Commands**: of the roughly 50 GWToolbox commands, the most common ones are included (list with `/gwrhelp`).
 
 ### Healpad
 
-Ein Raster, das automatisch auf den HP-Balken des Gruppenfensters liegt (dieselben Balken, an denen sich das Damage Meter ausrichtet): **eine Reihe je Balken**, also Spieler, Helden, Gefolgsleute sowie Verbündete, Tiergefährten und Beschwörungen. Die Reihen folgen der Gruppe von selbst, Anzahl und Position musst du nicht einstellen. **Spalten = Fertigkeiten** (1–8, Standard 4). Ein **Mausklick auf Zelle (Balken, Spalte)** wählt das Gruppenmitglied aus und setzt nach *Delay select → skill* (20–300 ms, Standard 100 ms) die Fertigkeit ein. Während eine Folge läuft, werden weitere Klicks ignoriert (Watchdog nach 1,5 s). Ist das Gruppenfenster ausgeblendet, gibt es kein Raster.
+A grid that sits automatically on top of the HP bars of the party window (the same bars the Damage meter aligns to): **one row per bar**, i.e. player, heroes, henchmen, as well as allies, pets and summons. The rows follow the party on their own; you do not need to set their count or position. **Columns = skills** (1–8, default 4). A **mouse click on a cell (bar, column)** selects the party member and, after *Delay select → skill* (20–300 ms, default 100 ms), uses the skill. While a sequence is running, further clicks are ignored (watchdog after 1.5 s). If the party window is hidden, there is no grid.
 
-- **Auge** über dem Raster: Raster ein-/ausblenden (oder über die Strg+F12-Leiste).
-- **Spaltenfarben** (Rot, Gelb, Blau, Grün, Weiß), sehr transparent, damit die HP-Balken sichtbar bleiben.
-- **Gespeicherte Konfigurationen**: Name + *Save*, gleicher Name (Groß-/Kleinschreibung egal) überschreibt, *Load* stellt wieder her, zweimal *X* löscht. Bis zu 30, Namen bis 32 Zeichen.
+- **Eye** above the grid: show/hide the grid (or via the Ctrl+F12 bar).
+- **Column colors** (red, yellow, blue, green, white), very transparent so the HP bars stay visible.
+- **Saved configurations**: name + *Save*; the same name (case-insensitive) overwrites, *Load* restores, *X* twice deletes. Up to 30, names up to 32 characters.
 
-Zwei Arten, einen Klick auszuführen:
+Two ways to execute a click:
 
-1. **Direkt (empfohlen)**: Ziel wechseln und Fertigkeits-Slot über die Spiel-API einsetzen (wie GWToolbox' Bonds-Widget). Keine Tastenbelegung nötig, die Spalte bestimmt den Slot 1–8.
-2. **Tasten (wie die App)**: erst die **Auswahltaste** des Gruppenmitglieds (deine Taste für „Gruppenmitglied N auswählen“, z. B. `F1`), dann die **Skill-Taste** der Spalte (Standard `1`, `2`, `3`, `4`). Tastennamen wie im GWR Hub (`strg+3`, `einfg`, `1 (ZB)` …), gesendet als Scancodes einer deutschen Tastatur. Schlägt die Auswahltaste fehl, wird keine Skill-Taste gesendet. Verbündete, Tiergefährten und Beschwörungen haben keine Auswahltaste; für sie gilt nur der direkte Modus.
+1. **Direct (recommended)**: change target and use the skill slot via the game API (like GWToolbox's Bonds widget). No key bindings needed; the column determines slot 1–8.
+2. **Keys (like the app)**: first the party member's **select key** (your key for "select party member N", e.g. `F1`), then the column's **skill key** (default `1`, `2`, `3`, `4`). Key names as in the GWR Hub (`strg+3`, `einfg`, `1 (ZB)` …), sent as scan codes of a German keyboard. If the select key fails, no skill key is sent. Allies, pets and summons have no select key; only direct mode works for them.
 
-## Technik
+## Technology
 
 | | GWToolbox++ | GWR SAK |
 |---|---|---|
-| Sprache / Build | C++, vcpkg, viele Abhängigkeiten | C++23, CMake-Presets, FetchContent, 3 Bibliotheken |
-| UI | Dear ImGui (älter) | Dear ImGui 1.93.1, eigenes Theme, Vektor-Icons, DPI-fähig |
-| Einstellungen | INI | JSON mit compile-time Reflection (glaze 9.1) |
-| Launcher | Prozessauswahl | Kachel-Konfiguration, gleiche UI-Bibliothek wie im Spiel |
-| Plugins | C++-Klassen über DLL-Grenzen | versionierte ABI (`kAbiVersion`), nur C-Typen über die Grenze |
-| Tests | – | Catch2 3.16, 143 Testfälle (inkl. Wiki-Parser, Daily-Rotation, Gelände-Raster, Wegfindung, Party Statistics, Welt-Overlays) plus 3 Live-Netzwerktests |
-| Spiel-API | GWCA | GWCA 4.8.10 (vorkompiliert aus GWToolbox++, Quelltext nicht öffentlich) |
+| Language / build | C++, vcpkg, many dependencies | C++23, CMake presets, FetchContent, 3 libraries |
+| UI | Dear ImGui (older) | Dear ImGui 1.93.1, own theme, vector icons, DPI-aware |
+| Settings | INI | JSON with compile-time reflection (glaze 9.1) |
+| Launcher | Process picker | Tile configuration, same UI library as in game |
+| Plugins | C++ classes across DLL boundaries | Versioned ABI (`kAbiVersion`), only C types across the boundary |
+| Tests | – | Catch2 3.16, 143 test cases (incl. wiki parser, daily rotation, terrain grid, pathfinding, Party Statistics, world overlays) plus 3 live network tests |
+| Game API | GWCA | GWCA 4.8.10 (precompiled from GWToolbox++, source not public) |
 
-Alles ist 32-Bit (x86), weil `Gw.exe` ein 32-Bit-Prozess ist. Exe und DLLs sind statisch gegen die C++-Laufzeit gelinkt, es ist also keine VC++-Redistributable nötig.
+Everything is 32-bit (x86), because `Gw.exe` is a 32-bit process. The exe and DLLs are statically linked against the C++ runtime, so no VC++ Redistributable is needed.
 
-### Aufbau
+### Layout
 
 ```
-CMakeLists.txt, CMakePresets.json   Build (Presets vs2026, vs2022, ninja-x86)
-cmake/                              Compiler-Optionen, Abhängigkeiten (FetchContent)
-third_party/gwca/                   GWCA: Header, gwca.lib, gwca.dll (MIT)
-src/common/                         Katalog, Profil (JSON), Pfade, Tastennamen, Log
-src/ui/                             Theme, Icons, Widgets, Kachelansicht (Launcher + Spiel)
-src/sdk/                            Plugin-Schnittstelle (IModule, HostApi, ModuleBase, Widget-Helfer)
-src/launcher/                       GWR-SAK.exe: D3D11-Fenster, Prozesse, Injektion
-src/core/                           gwr_core.dll: GWCA, DX9-Overlay, Strg+F12-Leiste, Module
-src/core/src/modules/               eingebaute Module (inkl. Stufe-1-Portierungen aus GWToolbox)
-src/core/src/game/                  Spiel-Helfer: Textdekodierung, Gruppenfenster, Karten-Geometrie, Chat-Warteschlange, Build-Lader, HTTP, WebSocket, Wiki-Parser, Handelsprotokolle, Welt-Renderer (zeichnet zwischen Welt und HUD), Geländehöhe, AoE-Erkennung
-src/core/src/modules/healpad/       Healpad (Tool)
-src/core/src/modules/dungeonfinder/ Dungeon Finder (Ansicht im SocialNetwork-Fenster)
-tests/                              Unit-Tests
-scripts/build.ps1                   bauen, testen, dist\GWR-SAK.zip erstellen
-scripts/update-gwca.ps1             GWCA aus GWToolbox++ aktualisieren
+CMakeLists.txt, CMakePresets.json   Build (presets vs2026, vs2022, ninja-x86)
+cmake/                              Compiler options, dependencies (FetchContent)
+third_party/gwca/                   GWCA: headers, gwca.lib, gwca.dll (MIT)
+src/common/                         Catalog, profile (JSON), paths, key names, log
+src/ui/                             Theme, icons, widgets, tile view (launcher + game)
+src/sdk/                            Plugin interface (IModule, HostApi, ModuleBase, widget helpers)
+src/launcher/                       GWR-SAK.exe: D3D11 window, processes, injection
+src/core/                           gwr_core.dll: GWCA, DX9 overlay, Ctrl+F12 bar, modules
+src/core/src/modules/               Built-in modules (incl. stage-1 ports from GWToolbox)
+src/core/src/game/                  Game helpers: text decoding, party window, map geometry, chat queue, build loader, HTTP, WebSocket, wiki parser, trade protocols, world renderer (draws between world and HUD), terrain height, AoE detection
+src/core/src/modules/healpad/       Healpad (tool)
+src/core/src/modules/dungeonfinder/ Dungeon Finder (view in the SocialNetwork window)
+tests/                              Unit tests
+scripts/build.ps1                   Build, test, create dist\GWR-SAK.zip
+scripts/update-gwca.ps1             Update GWCA from GWToolbox++
 ```
 
-Ablauf im Spiel: Der Launcher lädt `gwr_core.dll` per `CreateRemoteThread(LoadLibraryW)`. Die DLL lädt `gwca.dll` aus ihrem eigenen Ordner (verzögertes Laden), initialisiert GWCA und hängt sich in Render-Callback, Game-Thread und Fensterprozedur. Beim ersten Frame startet sie ImGui auf dem D3D9-Gerät, liest `profile.json` und lädt die aktivierten Module bzw. Plugin-DLLs.
+In-game flow: the launcher loads `gwr_core.dll` via `CreateRemoteThread(LoadLibraryW)`. The DLL loads `gwca.dll` from its own folder (delay-loaded), initializes GWCA and hooks into the render callback, game thread and window procedure. On the first frame it starts ImGui on the D3D9 device, reads `profile.json` and loads the enabled modules and plugin DLLs.
 
-### Dateien
+### Files
 
-- `%LOCALAPPDATA%\GWR-SAK\profile.json`: aktive Module, Sichtbarkeit, Leiste, Hotkey (Launcher und Spiel teilen sie)
-- `%LOCALAPPDATA%\GWR-SAK\modules\<id>.json`: Einstellungen je Modul (z. B. Healpad-Raster und Konfigurationen)
-- `%LOCALAPPDATA%\GWR-SAK\imgui.ini`: Fensterpositionen im Spiel
+- `%LOCALAPPDATA%\GWR-SAK\profile.json`: enabled modules, visibility, bar, hotkey (shared by launcher and game)
+- `%LOCALAPPDATA%\GWR-SAK\modules\<id>.json`: settings per module (e.g. Healpad grid and configurations)
+- `%LOCALAPPDATA%\GWR-SAK\imgui.ini`: in-game window positions
 - `%LOCALAPPDATA%\GWR-SAK\logs\`: `launcher.log`, `core-<pid>.log`
-- **Portabel**: Eine leere Datei `portable` neben `GWR-SAK.exe` legt alles in `settings\` neben die Exe.
+- **Portable**: an empty file named `portable` next to `GWR-SAK.exe` puts everything into `settings\` next to the exe.
 
-## Bauen
+## Building
 
-Voraussetzung: Visual Studio 2026 oder 2022 (bzw. Build Tools) mit „Desktopentwicklung mit C++“. CMake ist dort enthalten. Abhängigkeiten lädt CMake beim ersten Konfigurieren selbst.
+Requirement: Visual Studio 2026 or 2022 (or Build Tools) with "Desktop development with C++". CMake is included there. CMake downloads the dependencies itself on the first configure.
 
-Am einfachsten: `Build.bat` im Projektordner doppelklicken. Oder in PowerShell:
+Easiest: double-click `Build.bat` in the project folder. Or in PowerShell:
 
 ```powershell
 .\scripts\build.ps1
 ```
 
-Das konfiguriert, baut (Release), führt die Tests aus und legt `dist\GWR-SAK\` sowie `dist\GWR-SAK.zip` an. Von Hand:
+This configures, builds (Release), runs the tests and creates `dist\GWR-SAK\` as well as `dist\GWR-SAK.zip`. By hand:
 
 ```powershell
 cmake --preset vs2026
@@ -229,11 +229,11 @@ cmake --build build/vs2026 --config Release
 .\build\vs2026\tests\gwr_tests.exe
 ```
 
-Ausgabe in `build\vs2026\bin\`: `GWR-SAK.exe`, `gwr_core.dll`, `gwca.dll`.
+Output in `build\vs2026\bin\`: `GWR-SAK.exe`, `gwr_core.dll`, `gwca.dll`.
 
-## Eigenes Plugin
+## Writing a plugin
 
-Ein Plugin ist ein Ordner unter `plugins\` mit einer `plugin.json` und einer 32-Bit-DLL:
+A plugin is a folder under `plugins\` with a `plugin.json` and a 32-bit DLL:
 
 ```json
 { "id": "my_plugin", "name": "My Plugin", "description": "…", "icon": "star",
@@ -261,20 +261,20 @@ public:
 GWR_EXPORT_PLUGIN(MyPlugin)
 ```
 
-Einstellungen werden automatisch als JSON gespeichert (Reflection über glaze, die Struktur darf nicht in einem anonymen Namespace stehen). Ein Plugin linkt `gwr_sdk` und `gwr_ui` (plus `gwca`, wenn es die Spiel-API nutzt) und legt DLL und `plugin.json` in `bin\plugins\<id>\` ab. Plugins müssen mit derselben Dear-ImGui-Version gebaut sein wie der Kern; sonst lehnt der Kern sie mit einer Meldung auf der Kachel ab.
+Settings are saved automatically as JSON (reflection via glaze; the struct must not be in an anonymous namespace). A plugin links `gwr_sdk` and `gwr_ui` (plus `gwca` if it uses the game API) and places the DLL and `plugin.json` in `bin\plugins\<id>\`. Plugins must be built with the same Dear ImGui version as the core; otherwise the core rejects them with a message on the tile.
 
-Verfügbare Icon-Namen: `clock timer heart ruler stopwatch notes info puzzle heal gear search close pin power eye eye-off lock unlock grid play pause stop plus minus inject folder refresh check star bar alert user save trash`.
+Available icon names: `clock timer heart ruler stopwatch notes info puzzle heal gear search close pin power eye eye-off lock unlock grid play pause stop plus minus inject folder refresh check star bar alert user save trash`.
 
-## Hinweise
+## Notes
 
-- **Nicht zusammen mit GWToolbox++** im selben Client verwenden: beide hängen sich in dieselben Spielfunktionen. GWR SAK erkennt das und startet dann nicht.
-- Unterstützt wird der **DirectX-9-Renderer** von Guild Wars. Läuft der Client mit OpenGL ES, meldet GWR SAK das und beendet sich.
-- Läuft Guild Wars als Administrator, muss auch `GWR-SAK.exe` als Administrator laufen.
-- Eine Spiel-Aktualisierung kann ein neues `gwca.dll` erfordern: `.\scripts\update-gwca.ps1`, danach neu bauen.
-- Automatisierung ist laut ArenaNet-Regeln nicht erlaubt. Healpad und Bonds führen pro Klick genau eine Aktion aus. Pcons benutzt Verbrauchsgüter selbstständig, genau wie in GWToolbox; ob du das nutzt, entscheidest du. Healpad, Bonds, Pcons und Hotkeys pausieren in PvP, auf Ladebildschirmen und in der Charakterauswahl.
-- **Online-Dienste**: Target Info ruft `wiki.guildwars.com` ab (nur der englische Name des Ziels), die World Map ebenso beim Überfahren eines Elite-Bosses (nur dessen Name; abschaltbar), Trade verbindet sich mit `kamadan.gwtoolbox.com` und Market mit `gwmarket.net`. Es werden keine Charakter- oder Kontodaten gesendet. Die Protokolle sind mit `gwr_tests.exe "[.network]"` gegen die Live-Server prüfbar.
-- **World Map – Aufdecken** ändert wie GWToolbox zwei Stellen im Spielcode (ein Sprung, eine Umleitung). Wird die Option oder das Modul abgeschaltet, stellt GWR SAK den Originalcode wieder her. Findet es die Stellen in einer neuen Spielversion nicht, bleibt die Option einfach wirkungslos.
+- **Do not use together with GWToolbox++** in the same client: both hook into the same game functions. GWR SAK detects this and does not start.
+- Guild Wars' **DirectX 9 renderer** is supported. If the client runs with OpenGL ES, GWR SAK reports it and exits.
+- If Guild Wars runs as administrator, `GWR-SAK.exe` must run as administrator too.
+- A game update may require a new `gwca.dll`: `.\scripts\update-gwca.ps1`, then rebuild.
+- Automation is not allowed under ArenaNet's rules. Healpad and Bonds perform exactly one action per click. Pcons uses consumables on its own, just like in GWToolbox; whether you use it is up to you. Healpad, Bonds, Pcons and Hotkeys pause in PvP, on loading screens and in character select.
+- **Online services**: Target Info queries `wiki.guildwars.com` (only the English name of the target), as does the World Map when hovering an elite boss (only its name; can be turned off); Trade connects to `kamadan.gwtoolbox.com` and Market to `gwmarket.net`. No character or account data is sent. The protocols can be checked against the live servers with `gwr_tests.exe "[.network]"`.
+- **World Map – reveal** patches two places in the game code, like GWToolbox (one jump, one redirect). When the option or the module is turned off, GWR SAK restores the original code. If it cannot find those places in a new game version, the option simply has no effect.
 
-## Lizenz und Dank
+## License and credits
 
-GWCA und die Grundideen stammen von [GWToolbox++](https://github.com/gwdevhub/GWToolboxpp) (MIT, © Guild Wars Dev Hub). Dear ImGui (MIT), glaze (MIT), Catch2 (BSL-1.0). Der `Gw.dat`-Entpacker und ATEX-Decoder (`src/core/src/game/gwdat`) stammen aus [GuildWarsMapBrowser](https://github.com/Jonathan-Greve/GuildWarsMapBrowser) von Jonathan Bjørn Greve, über GWToolbox++.
+GWCA and the core ideas come from [GWToolbox++](https://github.com/gwdevhub/GWToolboxpp) (MIT, © Guild Wars Dev Hub). Dear ImGui (MIT), glaze (MIT), Catch2 (BSL-1.0). The `Gw.dat` extractor and ATEX decoder (`src/core/src/game/gwdat`) come from [GuildWarsMapBrowser](https://github.com/Jonathan-Greve/GuildWarsMapBrowser) by Jonathan Bjørn Greve, via GWToolbox++.

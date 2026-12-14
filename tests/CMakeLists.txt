@@ -26,6 +26,8 @@ add_executable(gwr_tests
     CartographyTests.cpp
     TraderLogicTests.cpp
     CollectorLogicTests.cpp
+    PreSearingTests.cpp
+    ItemCollectorTests.cpp
     I18nTests.cpp)
 target_link_libraries(gwr_tests PRIVATE gwr_common gwr_core_logic gwr_sdk Catch2::Catch2WithMain)
 target_compile_definitions(gwr_tests PRIVATE GWR_TEST_BIN_DIR="${GWR_BIN_DIR}")

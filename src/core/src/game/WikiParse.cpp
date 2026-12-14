@@ -35,7 +35,7 @@ std::string Clean(std::string_view html)
     for (size_t pos = 0; (pos = s.find("( ", pos)) != std::string::npos;) s.erase(pos + 1, 1);
     for (size_t pos = 0; (pos = s.find(" )", pos)) != std::string::npos;) s.erase(pos, 1);
     // ... and the ones before punctuation that followed a link: "Longeye's Ledge , after" -> "Longeye's Ledge, after".
-    for (const std::string_view gap : {" ,", " .", " ;", " :"}) {
+    for (const std::string_view gap : {" ,", " .", " ;", " :", " 's", " ' "}) {
         for (size_t pos = 0; (pos = s.find(gap, pos)) != std::string::npos;) s.erase(pos, 1);
     }
     return s;
@@ -388,6 +388,208 @@ std::vector<Entry> ListEntries(std::string_view html)
     return entries;
 }
 
+namespace {
+
+// Lower-case name of the tag starting at html[lt] ('<'), "/p" style closers without the slash.
+std::string TagName(std::string_view html, size_t lt)
+{
+    size_t i = lt + 1;
+    if (i < html.size() && html[i] == '/') ++i;
+    std::string name;
+    while (i < html.size() && std::isalnum(static_cast<unsigned char>(html[i]))) name.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(html[i++]))));
+    return name;
+}
+
+// Start of the </tag> closing the element opened at html[open], nested ones of the same name skipped.
+size_t MatchingClose(std::string_view html, std::string_view tag, size_t open)
+{
+    int depth = 0;
+    for (size_t pos = open; pos < html.size();) {
+        const size_t lt = html.find('<', pos);
+        if (lt == std::string_view::npos) break;
+        const size_t gt = html.find('>', lt);
+        if (gt == std::string_view::npos) break;
+        if (TagName(html, lt) == tag) {
+            if (html[lt + 1] == '/') {
+                if (--depth <= 0) return lt;
+            }
+            else if (html[gt - 1] != '/') {
+                ++depth;
+            }
+        }
+        pos = gt + 1;
+    }
+    return std::string_view::npos;
+}
+
+// One element: the whole of it, what is between its tags, and its opening tag.
+struct Node {
+    std::string name;
+    std::string_view open_tag;
+    std::string_view inner;
+    size_t end = 0;  // just past the element
+};
+
+Node ElementAt(std::string_view html, size_t lt)
+{
+    Node n;
+    n.name = TagName(html, lt);
+    const size_t gt = html.find('>', lt);
+    if (gt == std::string_view::npos) {
+        n.end = html.size();
+        return n;
+    }
+    n.open_tag = html.substr(lt, gt + 1 - lt);
+    if (html[gt - 1] == '/' || html[lt + 1] == '/') {  // <br/>, or a stray closing tag
+        n.end = gt + 1;
+        return n;
+    }
+    const size_t close = MatchingClose(html, n.name, lt);
+    if (close == std::string_view::npos) {
+        n.inner = html.substr(gt + 1);
+        n.end = html.size();
+        return n;
+    }
+    n.inner = html.substr(gt + 1, close - gt - 1);
+    const size_t close_end = html.find('>', close);
+    n.end = close_end == std::string_view::npos ? html.size() : close_end + 1;
+    return n;
+}
+
+bool IsBlock(std::string_view name)
+{
+    static constexpr std::string_view kBlocks[] = {"p", "div", "ul", "ol", "dl", "li", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "center", "pre"};
+    return std::ranges::find(kBlocks, name) != std::end(kBlocks);
+}
+
+// Parts left out entirely: edit links, pictures with captions, tables, scripts, footnote marks.
+bool Skipped(const Node& n)
+{
+    if (n.name == "table" || n.name == "style" || n.name == "script" || n.name == "sup") return true;
+    const auto cls = n.open_tag.find("class=\"");
+    if (cls == std::string_view::npos) return false;
+    const auto value = n.open_tag.substr(cls + 7, n.open_tag.find('"', cls + 7) - cls - 7);
+    return value.find("mw-editsection") != std::string_view::npos || value.find("thumb") != std::string_view::npos ||
+           value.find("toc") != std::string_view::npos || value.find("navbox") != std::string_view::npos;
+}
+
+void AddText(std::vector<TextBlock>& out, TextBlock::Kind kind, int level, std::string_view html)
+{
+    auto text = Clean(html);
+    if (!text.empty()) out.push_back({kind, level, std::move(text)});
+}
+
+void Blocks(std::string_view html, int indent, std::vector<TextBlock>& out);
+
+// A list item: its own text, then the lists inside it one step further in.
+void ListItem(std::string_view html, int indent, std::vector<TextBlock>& out)
+{
+    std::string own;
+    std::vector<std::string_view> nested;
+    for (size_t pos = 0; pos < html.size();) {
+        const size_t lt = html.find('<', pos);
+        if (lt == std::string_view::npos) {
+            own.append(html.substr(pos));
+            break;
+        }
+        own.append(html.substr(pos, lt - pos));
+        const std::string name = TagName(html, lt);
+        if (html.substr(lt, 2) != "</" && (name == "ul" || name == "ol" || name == "dl")) {
+            const Node n = ElementAt(html, lt);
+            nested.push_back(html.substr(lt, n.end - lt));
+            pos = n.end;
+            continue;
+        }
+        if (html.substr(lt, 2) != "</" && (name == "sup" || name == "span")) {
+            const Node n = ElementAt(html, lt);
+            if (Skipped(n)) {
+                pos = n.end;
+                continue;
+            }
+        }
+        const size_t gt = html.find('>', lt);
+        if (gt == std::string_view::npos) break;
+        own.append(html.substr(lt, gt + 1 - lt));
+        pos = gt + 1;
+    }
+    AddText(out, TextBlock::Kind::Bullet, indent, own);
+    for (const auto list : nested) Blocks(list, indent + 1, out);
+}
+
+void Blocks(std::string_view html, int indent, std::vector<TextBlock>& out)
+{
+    std::string loose;  // text and inline tags between blocks: one paragraph
+    const auto flush = [&] {
+        AddText(out, TextBlock::Kind::Text, indent, loose);
+        loose.clear();
+    };
+    for (size_t pos = 0; pos < html.size();) {
+        const size_t lt = html.find('<', pos);
+        if (lt == std::string_view::npos) {
+            loose.append(html.substr(pos));
+            break;
+        }
+        loose.append(html.substr(pos, lt - pos));
+        if (html.substr(lt, 4) == "<!--") {
+            const size_t end = html.find("-->", lt);
+            pos = end == std::string_view::npos ? html.size() : end + 3;
+            continue;
+        }
+        const bool closing = html.substr(lt, 2) == "</";
+        const std::string name = TagName(html, lt);
+        if (closing || (!IsBlock(name) && name != "span" && name != "sup" && name != "style" && name != "script")) {
+            const size_t gt = html.find('>', lt);
+            if (gt == std::string_view::npos) break;
+            if (!closing || !IsBlock(name)) loose.append(html.substr(lt, gt + 1 - lt));
+            pos = gt + 1;
+            continue;
+        }
+        const Node n = ElementAt(html, lt);
+        pos = n.end;
+        if (Skipped(n)) continue;
+        if (name == "span") {
+            loose.append(html.substr(lt, n.end - lt));
+            continue;
+        }
+        flush();
+        if (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6') {
+            AddText(out, TextBlock::Kind::Heading, std::max(3, name[1] - '0'), n.inner);
+        }
+        else if (name == "ul" || name == "ol") {
+            for (size_t at = 0; at < n.inner.size();) {
+                const size_t li = n.inner.find("<li", at);
+                if (li == std::string_view::npos) break;
+                const Node item = ElementAt(n.inner, li);
+                ListItem(item.inner, indent, out);
+                at = item.end;
+            }
+        }
+        else if (name == "dl") {
+            for (size_t at = 0; at < n.inner.size();) {
+                const size_t lt2 = n.inner.find('<', at);
+                if (lt2 == std::string_view::npos) break;
+                const Node item = ElementAt(n.inner, lt2);
+                if (item.name == "dt") AddText(out, TextBlock::Kind::Heading, 5, item.inner);
+                else if (item.name == "dd") Blocks(item.inner, indent + 1, out);
+                at = std::max(item.end, lt2 + 1);
+            }
+        }
+        else {
+            Blocks(n.inner, indent, out);  // p, div, blockquote, ...: what is inside
+        }
+    }
+    flush();
+}
+
+}
+
+std::vector<TextBlock> TextBlocks(std::string_view section_html)
+{
+    std::vector<TextBlock> out;
+    Blocks(section_html, 0, out);
+    return out;
+}
+
 Page Parse(std::string_view html)
 {
     Page page;
@@ -423,6 +625,7 @@ Page Parse(std::string_view html)
     page.skills_offered = ListEntries(Section(html, "Skills_offered"));
     page.items_dropped = ListEntries(Section(html, "Items_dropped"));
     page.notes = ListItems(Section(html, "Notes"));
+    page.walkthrough = TextBlocks(Section(html, "Walkthrough"));
 
     const auto armor = Section(html, "Armor_ratings");
     for (size_t pos = 0; (pos = armor.find("<tr", pos)) != std::string_view::npos;) {

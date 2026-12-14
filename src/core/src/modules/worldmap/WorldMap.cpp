@@ -31,6 +31,7 @@
 #include "CollectorLogic.h"
 #include "GreenItemsData.h"
 #include "MinimapCustom.h"
+#include "PreSearingLogic.h"
 #include "MissionRoutes.h"
 #include "TraderLogic.h"
 #include "WorldMapEliteData.h"
@@ -193,6 +194,21 @@ struct RecordedBoss {
     float y = 0;
 };
 
+// Where an enemy of pre-Searing was first seen (its spawn), English name, game coordinates.
+struct RecordedSpawn {
+    std::string name;
+    uint32_t map_id = 0;
+    float x = 0;
+    float y = 0;
+    uint32_t level = 0;
+};
+
+// A pre-Searing quest a character finished (handed in), by its English name.
+struct RecordedQuestDone {
+    std::string character;
+    std::string quest;
+};
+
 // Where a Nightfall treasure chest was seen (account-wide), game coordinates.
 struct RecordedChestSpot {
     uint32_t map_id = 0;
@@ -308,6 +324,14 @@ struct WorldMapSettings {
     uint32_t active_quest_color = IM_COL32(255, 210, 60, 255);
     uint32_t other_quest_color = IM_COL32(255, 255, 255, 170);
     std::vector<RecordedGiver> quest_givers;
+    // Pre-Searing quest givers (all of them, from the wiki's list), a figure on the map.
+    bool show_pre_givers = true;
+    bool show_pre_trainers = true;
+    bool show_pre_unfound = false;  // also the ones not seen yet, fanned out in the middle of their area
+    std::vector<RecordedBoss> pre_givers;           // where each was seen (English name, area; account-wide)
+    std::vector<RecordedQuestDone> pre_quests_done;  // per character
+    bool show_pre_spawns = true;
+    std::vector<RecordedSpawn> pre_spawns;  // enemy spawns seen in pre-Searing (account-wide)
     std::vector<RecordedObjective> quest_objectives;
     std::vector<RecordedBoss> bosses;
     // Traders.
@@ -510,6 +534,17 @@ struct LiveNpc {
     bool boss = false;   // hostile boss
 };
 
+struct LiveEnemy {
+    uint32_t agent_id = 0;
+    float x = 0, y = 0;
+    uint32_t level = 0;
+};
+
+struct LiveQuest {
+    std::string name;  // English
+    bool completed = false;
+};
+
 struct LiveObjective {
     uint32_t quest_id = 0;
     float x = 0, y = 0;
@@ -538,6 +573,8 @@ struct Snapshot {
     std::vector<LiveChest> chests;  // treasure chests in this area
     std::vector<LiveObjective> objectives;  // quests whose objective is on this map
     std::vector<uint32_t> quest_ids;
+    std::vector<LiveEnemy> pre_enemies;  // hostile foes while in pre-Searing
+    std::vector<LiveQuest> pre_quests;  // the quest log while in pre-Searing
     bool quest_log = false;
 };
 
@@ -550,6 +587,25 @@ struct SearchHit {
     uint32_t skill_id = 0;
     std::string boss;
     std::string item;
+};
+
+struct HoveredPreSpawn {
+    std::string name;
+    uint32_t map_id = 0;
+    uint32_t level = 0;
+    int spawns = 0;  // spawn spots of this kind in the area
+};
+
+struct HoveredPreGiver {
+    const pre_searing::Giver* giver = nullptr;
+    uint32_t map_id = 0;
+    bool approx = false;
+};
+
+struct HoveredTrainer {
+    const pre_searing_data::Trainer* trainer = nullptr;
+    uint32_t map_id = 0;
+    bool approx = false;
 };
 
 class WorldMap;
@@ -676,6 +732,9 @@ public:
         hovered_collector_.reset();
         hovered_collectors_.clear();
         hovered_giver_.reset();
+        hovered_pre_giver_.reset();
+        hovered_pre_spawn_.reset();
+        hovered_trainer_.reset();
         hovered_marker_ = -1;
         if (settings_.show_mission_paths || settings_.show_area_paths) DrawPaths(d);
         if (settings_.show_fog || settings_.show_glitch_only || settings_.show_uncoverable) DrawFog(d);
@@ -691,6 +750,8 @@ public:
         if (settings_.show_collectors) DrawCollectors(d);
         if (settings_.show_chests) DrawChests(d);
         if (settings_.show_quest_givers) DrawQuestGivers(d);
+        if (settings_.show_pre_spawns) DrawPreSpawns(d);
+        if (settings_.show_pre_givers) DrawPreGivers(d);
         if (settings_.show_quests) DrawQuests(d);
         if (settings_.show_markers) DrawMarkers(d);
         DrawSearchHits(d);
@@ -711,7 +772,10 @@ public:
             ImGui::OpenPopup(kWikiMenuId);
         }
         if (mouse_on_map_ && !ImGui::IsPopupOpen(kWikiMenuId)) {
-            if (hovered_boss_) DrawBossTooltip(*hovered_boss_);
+            if (hovered_trainer_) DrawTrainerTooltip(*hovered_trainer_);
+            else if (hovered_pre_giver_) DrawPreGiverTooltip(*hovered_pre_giver_);
+            else if (hovered_pre_spawn_) DrawPreSpawnTooltip(*hovered_pre_spawn_);
+            else if (hovered_boss_) DrawBossTooltip(*hovered_boss_);
             else if (hovered_green_) DrawGreenTooltip(*hovered_green_);
             else if (hovered_collector_) {
                 const auto& h = *hovered_collector_;
@@ -813,6 +877,22 @@ public:
                               TR("NPCs with a quest to offer (a \"!\" over their head). The game only says so for NPCs near you, so a quest "
                               "giver shows on the world map once this character has been in its area; it goes away once you have "
                               "taken its quest."));
+        c |= ui::CheckboxHelp(TR("Pre-Searing quest givers"), &s.show_pre_givers,
+                              TR("A figure at each quest giver of pre-Searing Ascalon once you have found the NPC. Green: has a quest you can take, "
+                                 "yellow: quest under way, red: nothing available yet, grey: all done."));
+        c |= ui::CheckboxHelp(TR("Also show NPCs not found yet"), &s.show_pre_unfound,
+                              TR("Quest givers and trainers you have not met yet are drawn semi-transparent in the middle of their area. "
+                                 "Off: a marker appears only at the exact spot once you have found the NPC."));
+        c |= ui::CheckboxHelp(TR("Pre-Searing skill trainers"), &s.show_pre_trainers,
+                              TR("A disc with the profession's letters at each skill trainer of pre-Searing Ascalon; a white ring means the trainer also teaches your secondary profession. Hover for the skills."));
+        c |= ui::CheckboxHelp(TR("Pre-Searing enemy spawns"), &s.show_pre_spawns,
+                              TR("A dot for every spot where an enemy of pre-Searing Ascalon was seen to spawn, one colour per kind of enemy. "
+                                 "The spots fill in while you play through an area; hover a dot for the name and level."));
+        ImGui::TextDisabled(TR("Seen: %zu enemy spawns in pre-Searing."), s.pre_spawns.size());
+        if (ImGui::SmallButton(TR("Forget enemy spawns"))) {
+            s.pre_spawns.clear();
+            c = true;
+        }
         ImGui::TextDisabled(TR("Remembered: %zu quest givers, %zu objective spots, %zu boss spots."), s.quest_givers.size(), s.quest_objectives.size(), s.bosses.size());
         if (ImGui::SmallButton(TR("Forget quest givers"))) {
             s.quest_givers.clear();
@@ -1057,11 +1137,14 @@ private:
         }
         s.birds_eye = GW::Effects::GetPlayerEffectBySkillId(kBirdsEyeView) != nullptr;
         if (const auto* agents = GW::Agents::GetAgentArray()) {
+            const auto* pre_info = GW::Map::GetMapInfo();
+            const bool in_pre = pre_info && pre_info->region == GW::Region_Presearing && s.explorable;
             for (const GW::Agent* a : *agents) {
                 const auto* l = a ? a->GetAsAgentLiving() : nullptr;
                 if (!l || l->IsPlayer() || l->GetIsDead() || !std::isfinite(l->pos.x) || !std::isfinite(l->pos.y)) continue;
                 const bool enemy = l->allegiance == GW::Constants::Allegiance::Enemy;
                 LiveNpc n{l->agent_id, l->player_number, l->pos.x, l->pos.y, !enemy && l->GetHasQuest(), enemy && l->GetHasBossGlow()};
+                if (enemy && in_pre) s.pre_enemies.push_back({l->agent_id, l->pos.x, l->pos.y, l->level});
                 if (enemy && !n.boss) continue;
                 s.npcs.push_back(n);
             }
@@ -1076,8 +1159,11 @@ private:
         }
         if (GW::QuestLog* log = GW::QuestMgr::GetQuestLog(); log && log->valid()) {
             s.quest_log = true;
+            const auto* here_info = GW::Map::GetMapInfo();
+            const bool pre = here_info && here_info->region == GW::Region_Presearing;
             for (GW::Quest& q : *log) {
                 s.quest_ids.push_back(static_cast<uint32_t>(q.quest_id));
+                if (pre && q.name) s.pre_quests.push_back({game_text::Decode(q.name, game_text::kEnglish), q.IsCompleted()});
                 if (static_cast<uint32_t>(q.map_to) == map && std::isfinite(q.marker.x) && std::isfinite(q.marker.y) && (q.marker.x != 0 || q.marker.y != 0)) {
                     s.objectives.push_back({static_cast<uint32_t>(q.quest_id), q.marker.x, q.marker.y});
                 }
@@ -1200,6 +1286,9 @@ private:
         }
         changed |= RecordTraders(s);
         changed |= RecordCollectors(s);
+        changed |= RecordPreGivers(s);
+        changed |= RecordPreSpawns(s);
+        changed |= TrackPreQuests(s);
         changed |= RecordChests(s);
         // Bosses with an elite or a green item: where they were first seen.
         const auto& greens = Greens();
@@ -1969,6 +2058,308 @@ private:
         }
     }
 
+    // --- Pre-Searing quest givers -----------------------------------------------------------------
+
+    // Givers near you: where they stand, for an exact figure on the world map.
+    bool RecordPreGivers(const Snapshot& s)
+    {
+        bool changed = false;
+        for (const auto& n : s.npcs) {
+            if (n.boss) continue;
+            const auto& english = game_text::AgentName(n.agent_id, game_text::kEnglish);
+            if (english.empty()) continue;
+            const bool wanted = std::ranges::any_of(pre_searing::Givers(), [&](const pre_searing::Giver& g) {
+                return static_cast<uint32_t>(g.map) == s.map_id && g.name == english;
+            }) || std::ranges::any_of(pre_searing_data::kTrainers, [&](const pre_searing_data::Trainer& t) {
+                return static_cast<uint32_t>(t.map) == s.map_id && english == t.name;
+            });
+            if (!wanted) continue;
+            const auto it = std::ranges::find_if(settings_.pre_givers, [&](const RecordedBoss& r) { return r.map_id == s.map_id && r.name == english; });
+            if (it == settings_.pre_givers.end()) {
+                settings_.pre_givers.push_back({english, s.map_id, n.x, n.y});
+                changed = true;
+            }
+            else if (std::abs(it->x - n.x) > 200 || std::abs(it->y - n.y) > 200) {
+                it->x = n.x;
+                it->y = n.y;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    // Enemies near you: the place each was first seen is its spawn. One spot per kind within kSpawnMerge.
+    bool RecordPreSpawns(const Snapshot& s)
+    {
+        if (s.map_id != pre_spawn_map_) {
+            pre_spawn_map_ = s.map_id;
+            pre_spawn_seen_.clear();
+        }
+        constexpr float kSpawnMerge = 700.0f;
+        constexpr size_t kMaxSpawns = 4000;
+        bool changed = false;
+        for (const auto& e : s.pre_enemies) {
+            if (!pre_spawn_seen_.insert(e.agent_id).second) continue;  // moved since: not its spawn any more
+            const auto& name = game_text::AgentName(e.agent_id, game_text::kEnglish);
+            if (name.empty() || settings_.pre_spawns.size() >= kMaxSpawns) continue;
+            const bool known = std::ranges::any_of(settings_.pre_spawns, [&](const RecordedSpawn& r) {
+                return r.map_id == s.map_id && r.name == name && std::hypot(r.x - e.x, r.y - e.y) < kSpawnMerge;
+            });
+            if (known) continue;
+            settings_.pre_spawns.push_back({name, s.map_id, e.x, e.y, e.level});
+            changed = true;
+        }
+        return changed;
+    }
+
+    static ImU32 SpawnColor(const std::string& name)
+    {
+        uint32_t h = 2166136261u;
+        for (const char c : name) h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+        float r, g, b;
+        ImGui::ColorConvertHSVtoRGB(static_cast<float>(h % 360) / 360.0f, 0.75f, 1.0f, r, g, b);
+        return IM_COL32(static_cast<int>(r * 255), static_cast<int>(g * 255), static_cast<int>(b * 255), 255);
+    }
+
+    void DrawPreSpawns(ImDrawList* d)
+    {
+        if (settings_.pre_spawns.empty()) return;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const float rad = std::lerp(3.5f, 6.0f, std::clamp(ctx_->zoom, 0.0f, 1.0f));
+        const RecordedSpawn* hit = nullptr;
+        for (const auto& sp : settings_.pre_spawns) {
+            ImVec2 o;
+            if (!OnContinent(sp.map_id) || !Origin(sp.map_id, &o)) continue;
+            const ImVec2 s = ToScreen(GameToWorld(o, sp.x, sp.y));
+            if (!Inside(s)) continue;
+            d->AddCircleFilled(s, rad + 1.5f, IM_COL32(0, 0, 0, 200));
+            d->AddCircleFilled(s, rad, SpawnColor(sp.name));
+            if (mouse_on_map_ && Near(mouse, s, rad + 2.0f)) hit = &sp;
+        }
+        if (!hit) return;
+        const int n = static_cast<int>(std::ranges::count_if(settings_.pre_spawns, [&](const RecordedSpawn& r) { return r.map_id == hit->map_id && r.name == hit->name; }));
+        hovered_pre_spawn_ = HoveredPreSpawn{hit->name, hit->map_id, hit->level, n};
+    }
+
+    void DrawPreSpawnTooltip(const HoveredPreSpawn& h)
+    {
+        ImGui::BeginTooltip();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(SpawnColor(h.name)), "%s", h.name.c_str());
+        ImGui::TextColored(Vec4(ui::color::TextSecondary), "%s", game_text::MapName(h.map_id).c_str());
+        if (h.level) ImGui::TextDisabled(TR("Level %u"), h.level);
+        ImGui::TextDisabled(TR("%d spawn spots seen in this area"), h.spawns);
+        ImGui::EndTooltip();
+    }
+
+    // The quest log of a pre-Searing character: what is under way, and what was handed in (a finished
+    // quest that has left the log).
+    bool TrackPreQuests(const Snapshot& s)
+    {
+        if (!s.quest_log) return false;
+        if (pre_log_character_ != character_) {
+            pre_log_character_ = character_;
+            pre_log_.clear();
+            pre_log_map_ = 0;
+        }
+        std::map<std::string, bool> now;
+        for (const auto& q : s.pre_quests) {
+            if (!q.name.empty() && pre_searing::FindQuest(q.name)) now[q.name] = q.completed;
+        }
+        bool changed = false;
+        // Same area as last time: a quest that left the log was handed in or abandoned; only a finished one counts.
+        if (pre_log_map_ == s.map_id) {
+            for (const auto& [name, completed] : pre_log_) {
+                if (!completed || now.contains(name) || PreQuestDone(name)) continue;
+                settings_.pre_quests_done.push_back({character_, name});
+                changed = true;
+            }
+        }
+        // A finished quest still in the log that was left at the quest giver counts when it is handed in later.
+        pre_log_ = std::move(now);
+        pre_log_map_ = s.map_id;
+        return changed;
+    }
+
+    [[nodiscard]] bool PreQuestDone(const std::string& name) const
+    {
+        return std::ranges::any_of(settings_.pre_quests_done, [&](const RecordedQuestDone& d) { return d.character == character_ && d.quest == name; });
+    }
+
+    // Where a giver stands on the world map: as seen (exact), else spread around the middle of its area.
+    [[nodiscard]] bool PreGiverPosition(const pre_searing::Giver& g, ImVec2* world, bool* approx) const
+    {
+        return PreNpcPosition(static_cast<uint32_t>(g.map), g.name, world, approx);
+    }
+
+    [[nodiscard]] bool PreNpcPosition(uint32_t map, const std::string& name, ImVec2* world, bool* approx) const
+    {
+        const auto seen = std::ranges::find_if(settings_.pre_givers, [&](const RecordedBoss& r) { return r.map_id == map && r.name == name; });
+        ImVec2 o;
+        if (seen != settings_.pre_givers.end() && Origin(map, &o)) {
+            *world = GameToWorld(o, seen->x, seen->y);
+            *approx = false;
+            return true;
+        }
+        *approx = true;
+        ImVec2 bmin, bmax;
+        if (!mg::WorldMapBounds(map, &bmin, &bmax)) return false;
+        *world = ImVec2((bmin.x + bmax.x) / 2, (bmin.y + bmax.y) / 2);
+        return true;
+    }
+
+    static ImU32 PreStateColor(pre_searing::State st)
+    {
+        switch (st) {
+            case pre_searing::State::Available: return IM_COL32(90, 220, 100, 255);
+            case pre_searing::State::InLog: return IM_COL32(245, 200, 70, 255);
+            case pre_searing::State::Locked: return IM_COL32(235, 85, 80, 255);
+            default: return IM_COL32(150, 150, 150, 255);
+        }
+    }
+
+    // A person: head and shoulders.
+    static void DrawFigure(ImDrawList* d, ImVec2 c, float size, ImU32 col, bool approx)
+    {
+        const float r = size * 0.5f;
+        d->AddCircleFilled(c, r + 2.0f, IM_COL32(0, 0, 0, approx ? 150 : 210));
+        const ImU32 fill = approx ? WithAlpha(col, 150) : col;
+        d->AddCircleFilled(ImVec2(c.x, c.y - r * 0.38f), r * 0.28f, fill);
+        d->AddRectFilled(ImVec2(c.x - r * 0.52f, c.y + r * 0.0f), ImVec2(c.x + r * 0.52f, c.y + r * 0.62f), fill, r * 0.3f);
+        if (approx) d->AddCircle(c, r + 2.0f, IM_COL32(255, 255, 255, 110), 0, 1.0f);
+    }
+
+    void DrawPreGivers(ImDrawList* d)
+    {
+        if (character_.empty()) return;
+        std::set<std::string> done_raw, in_log;
+        for (const auto& r : settings_.pre_quests_done) {
+            if (r.character == character_) done_raw.insert(r.quest);
+        }
+        for (const auto& [name, completed] : pre_log_) in_log.insert(name);
+        const auto done = pre_searing::ImpliedDone(done_raw, in_log);
+        // Givers not seen yet share the middle of their area: fan them out.
+        std::map<uint32_t, int> unseen_count, unseen_index;
+        for (const auto& g : pre_searing::Givers()) {
+            ImVec2 w;
+            bool approx = false;
+            if (OnContinent(static_cast<uint32_t>(g.map)) && PreGiverPosition(g, &w, &approx) && approx && settings_.show_pre_unfound) ++unseen_count[static_cast<uint32_t>(g.map)];
+        }
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const float size = std::lerp(16.0f, 22.0f, std::clamp(ctx_->zoom, 0.0f, 1.0f));
+        for (const auto& g : pre_searing::Givers()) {
+            const auto map = static_cast<uint32_t>(g.map);
+            ImVec2 w;
+            bool approx = false;
+            if (!OnContinent(map) || !PreGiverPosition(g, &w, &approx)) continue;
+            if (approx && !settings_.show_pre_unfound) continue;
+            ImVec2 s = ToScreen(w);
+            if (approx) {
+                const int n = unseen_count[map], i = unseen_index[map]++;
+                if (n > 1) {
+                    const float a = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(n);
+                    const float radius = size * 0.45f * static_cast<float>(n);
+                    s.x += std::cos(a) * radius;
+                    s.y += std::sin(a) * radius;
+                }
+            }
+            if (!Inside(s)) continue;
+            DrawFigure(d, s, size, PreStateColor(pre_searing::Overall(g, done, in_log)), approx);
+            if (!mouse_on_map_ || !Near(mouse, s, size * 0.55f)) continue;
+            hovered_pre_giver_ = HoveredPreGiver{&g, map, approx};
+            hovered_giver_ = WikiMenu{g.name, map, {}, {}, g.name};
+        }
+        pre_done_cache_ = done;
+        pre_in_log_cache_ = in_log;
+        if (settings_.show_pre_trainers) DrawPreTrainers(d, size);
+    }
+
+    static ImU32 ProfessionBadgeColor(int prof)
+    {
+        return prof == 0 ? IM_COL32(230, 200, 90, 255) : party_window::ProfessionColor(static_cast<uint32_t>(prof));
+    }
+
+    // Skill trainers: a disc with the profession's letters, next to where a quest giver may stand.
+    void DrawPreTrainers(ImDrawList* d, float size)
+    {
+        ImFont* font = sdk::Host().font_bold;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        std::map<uint32_t, int> unseen_count, unseen_index;
+        for (const auto& t : pre_searing_data::kTrainers) {
+            ImVec2 w;
+            bool approx = false;
+            if (OnContinent(static_cast<uint32_t>(t.map)) && PreNpcPosition(static_cast<uint32_t>(t.map), t.name, &w, &approx) && approx && settings_.show_pre_unfound) ++unseen_count[static_cast<uint32_t>(t.map)];
+        }
+        const float r = size * 0.5f;
+        for (const auto& t : pre_searing_data::kTrainers) {
+            const auto map = static_cast<uint32_t>(t.map);
+            ImVec2 w;
+            bool approx = false;
+            if (!OnContinent(map) || !PreNpcPosition(map, t.name, &w, &approx)) continue;
+            if (approx && !settings_.show_pre_unfound) continue;
+            ImVec2 s = ToScreen(w);
+            if (approx) {
+                const int n = unseen_count[map], i = unseen_index[map]++;
+                const float a = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(std::max(n, 1)) + 0.5f;
+                const float radius = size * (0.8f + 0.25f * static_cast<float>(n));
+                s.x += std::cos(a) * radius;
+                s.y += std::sin(a) * radius;
+            }
+            else {
+                s.x += size * 0.75f;
+                s.y -= size * 0.55f;
+            }
+            if (!Inside(s)) continue;
+            const ImU32 col = ProfessionBadgeColor(t.profession);
+            d->AddCircleFilled(s, r + 1.5f, IM_COL32(0, 0, 0, approx ? 150 : 220));
+            d->AddCircleFilled(s, r, approx ? WithAlpha(col, 160) : col);
+            if (t.secondary) d->AddCircle(s, r + 1.5f, IM_COL32(255, 255, 255, 255), 0, 2.0f);
+            const char* letters = kProfessionShort[t.profession == 0 ? 0 : t.profession];
+            const char* label = t.profession == 0 ? "All" : letters;
+            const ImVec2 ts = TextSize(font, r * 1.0f, label);
+            d->AddText(font, r * 1.0f, ImVec2(s.x - ts.x / 2, s.y - ts.y / 2), IM_COL32(255, 255, 255, 255), label);
+            if (!mouse_on_map_ || !Near(mouse, s, r + 2)) continue;
+            hovered_trainer_ = HoveredTrainer{&t, map, approx};
+            hovered_giver_ = WikiMenu{t.name, map, {}, {}, t.name};
+        }
+    }
+
+    void DrawTrainerTooltip(const HoveredTrainer& h)
+    {
+        const auto& t = *h.trainer;
+        ImGui::BeginTooltip();
+        ImGui::TextColored(Vec4(ProfessionBadgeColor(t.profession)), "%s", t.name);
+        ImGui::TextColored(Vec4(ui::color::TextSecondary), "%s", game_text::MapName(h.map_id).c_str());
+        if (h.approx) ImGui::TextDisabled("%s", TR("Not found yet: somewhere in this area."));
+        ImGui::TextUnformatted(t.secondary ? TR("Skill trainer: primary and secondary profession") : TR("Skill trainer: primary profession only"));
+        ImGui::Separator();
+        std::string_view list = t.skills;
+        if (list.empty()) ImGui::TextDisabled("%s", TR("The wiki lists no skills for this trainer."));
+        while (!list.empty()) {
+            const auto semi = list.find(';');
+            ImGui::BulletText("%s", std::string(list.substr(0, semi)).c_str());
+            if (semi == std::string_view::npos) break;
+            list.remove_prefix(semi + 1);
+        }
+        ImGui::TextDisabled("%s", TR("Right-click: wiki link"));
+        ImGui::EndTooltip();
+    }
+
+    void DrawPreGiverTooltip(const HoveredPreGiver& h)
+    {
+        ImGui::BeginTooltip();
+        ImGui::TextColored(Vec4(ui::color::Text), "%s", h.giver->name.c_str());
+        ImGui::TextColored(Vec4(ui::color::TextSecondary), "%s", game_text::MapName(h.map_id).c_str());
+        if (h.approx) ImGui::TextDisabled("%s", TR("Not found yet: somewhere in this area."));
+        ImGui::Separator();
+        for (const auto* q : h.giver->quests) {
+            const auto st = pre_searing::StateOf(*q, pre_done_cache_, pre_in_log_cache_);
+            const char* tag = st == pre_searing::State::Done ? TR("done") : st == pre_searing::State::InLog ? TR("taken") : st == pre_searing::State::Locked ? TR("not available yet") : TR("available");
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(PreStateColor(st)), "%s%s  (%s)", q->primary ? "* " : "", q->name, tag);
+        }
+        ImGui::TextDisabled("%s", TR("Right-click: wiki link"));
+        ImGui::EndTooltip();
+    }
+
     // Collectors near you: where they stand, for an exact bag on the world map.
     bool RecordCollectors(const Snapshot& s)
     {
@@ -2166,7 +2557,9 @@ private:
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::PushID(e->id);
-            if (ImGui::Selectable(e->name, false, ImGuiSelectableFlags_SpanAllColumns)) wiki_cache::Open(e->name);
+            ImGui::TextUnformatted(e->name);
+            ImGui::SameLine();
+            if (ui::WikiButton()) wiki_cache::Open(e->name);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Click: open %s in the Guild Wars Wiki"), e->name);
             ImGui::PopID();
             ImGui::TableNextColumn();
@@ -2209,7 +2602,7 @@ private:
             m.items = TraderLine(t);
             AddMarker(std::move(m));
         }
-        if (ImGui::Selectable(TRF("Open \"{}\" in the Guild Wars Wiki", kind_name).c_str())) wiki_cache::Open(kind_name);
+        if (ui::WikiButton()) wiki_cache::Open(kind_name);
         DrawTraderPrices(kind);
     }
 
@@ -3469,6 +3862,15 @@ private:
     ImVec2 panel_min_{}, panel_max_{};
     bool mouse_on_map_ = false;
     std::string tooltip_;
+    std::optional<HoveredPreGiver> hovered_pre_giver_;
+    std::optional<HoveredPreSpawn> hovered_pre_spawn_;
+    std::set<uint32_t> pre_spawn_seen_;  // agents of the current area already looked at
+    uint32_t pre_spawn_map_ = 0;
+    std::optional<HoveredTrainer> hovered_trainer_;
+    std::map<std::string, bool> pre_log_;  // pre-Searing quests in the log -> finished
+    uint32_t pre_log_map_ = 0;
+    std::string pre_log_character_;
+    std::set<std::string> pre_done_cache_, pre_in_log_cache_;
 };
 
 }

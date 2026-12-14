@@ -2,7 +2,7 @@
 // game's skill packets. Counts start when you leave an outpost and are kept through all explorable maps of a run
 // (and in the outpost afterwards), like in GWToolbox. Skills are drawn as their Gw.dat icons (profession-
 // coloured tiles with the skill's initials while an icon loads). /skillstats posts them in party chat.
-#include "BuiltinModules.h"
+#pragma once
 #include "PartyStatsLogic.h"
 #include "game/GameText.h"
 #include "game/GameUtil.h"
@@ -33,13 +33,11 @@
 
 namespace gwr::core {
 
-inline namespace party_statistics_impl {
+inline namespace heroboard_impl {
 
 namespace V = GW::Packet::StoC::GenericValueID;
 namespace ps = gwr::party_stats;
 using Clock = std::chrono::steady_clock;
-
-constexpr auto kRefresh = std::chrono::seconds(1);
 
 struct PartyStatisticsSettings {
     bool show_abs_values = true;
@@ -47,11 +45,14 @@ struct PartyStatisticsSettings {
     bool print_by_click = true;
 };
 
-class PartyStatistics final : public sdk::ModuleBase<PartyStatisticsSettings> {
-public:
-    PartyStatistics() : ModuleBase("party_statistics") {}
+constexpr auto kPartyStatsRefresh = std::chrono::seconds(1);
 
-    void __cdecl Initialize() override
+
+class PartyStatistics {
+public:
+    explicit PartyStatistics(PartyStatisticsSettings* settings) : settings_(settings) {}
+
+    void Initialize()
     {
         GW::StoC::RegisterPostPacketCallback<GW::Packet::StoC::MapLoaded>(&map_entry_, [this](GW::HookStatus*, GW::Packet::StoC::MapLoaded*) { OnMapLoaded(); });
         // Skill on self or a party member.
@@ -67,7 +68,7 @@ public:
         in_explorable_ = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Explorable;
     }
 
-    void __cdecl Terminate() override
+    void Terminate()
     {
         GW::StoC::RemoveCallbacks(&map_entry_);
         GW::StoC::RemoveCallbacks(&value_entry_);
@@ -76,7 +77,7 @@ public:
         s_instance = nullptr;
     }
 
-    void __cdecl Update(float) override
+    void Update()
     {
         const auto now = Clock::now();
         if (!pending_ && now < next_refresh_) return;
@@ -84,39 +85,34 @@ public:
             std::scoped_lock lock(mutex_);
             stats_.SetMembers(*slots);
             pending_ = false;
-            next_refresh_ = now + kRefresh;
+            next_refresh_ = now + kPartyStatsRefresh;
         }
     }
 
-    void __cdecl Draw(bool* visible) override
+    // Body of the HeroBoard window while the group statistics are shown.
+    void DrawContent()
     {
-        if (!*visible || !GW::Map::GetIsMapLoaded()) return;
-        ImGui::SetNextWindowSize(ImVec2(320, 260), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin(TR("Party Statistics##gwr"), visible)) {
-            ImGui::End();
-            return;
-        }
+        if (!GW::Map::GetIsMapLoaded()) return;
         std::scoped_lock lock(mutex_);
         if (!in_explorable_) ui::TextSecondary(TR("Statistics will update in explorable area"));
         if (stats_.Members().empty()) ui::TextSecondary(TR("Waiting for the party..."));
         for (const auto& m : stats_.Members()) DrawMember(m);
-        ImGui::End();
     }
 
-    void __cdecl DrawSettings() override
+    bool DrawSettings()
     {
         bool c = false;
-        c |= ImGui::Checkbox(TR("Show the absolute skill count"), &settings_.show_abs_values);
+        c |= ImGui::Checkbox(TR("Show the absolute skill count"), &settings_->show_abs_values);
         ImGui::SameLine();
-        c |= ImGui::Checkbox(TR("Show the percentage skill count"), &settings_.show_perc_values);
-        c |= ui::CheckboxHelp(TR("Print skill statistics by Ctrl+click"), &settings_.print_by_click,
+        c |= ImGui::Checkbox(TR("Show the percentage skill count"), &settings_->show_perc_values);
+        c |= ui::CheckboxHelp(TR("Print skill statistics by Ctrl+click"), &settings_->print_by_click,
                               TR("Ctrl+click a skill posts how often that member used it in party chat,\n"
                               "Ctrl+click next to the skills posts all of that member's skills."));
         if (ImGui::Button(TR("Reset now"))) Reset();
         ImGui::TextDisabled(TR("Counts reset when you leave an outpost and stay through all explorable maps of a run.\n"
                             "/skillstats posts your skills, /skillstats <member> that member's, /skillstats <member> <skill> one skill,\n"
                             "/skillstats reset clears the counts. Members and skills are numbered from 1 as in the window."));
-        if (c) RequestSave();
+        return c;
     }
 
 private:
@@ -254,6 +250,8 @@ private:
     void DrawMember(const ps::Member& m)
     {
         const auto label = std::format("{}. {}  ({})###member{}", m.party_idx + 1, MemberName(m), m.total, m.party_idx);
+        // Open by default; what the user collapses stays collapsed for the session (ImGui keeps the state).
+        ImGui::SetNextItemOpen(true, ImGuiCond_Once);
         if (!ImGui::CollapsingHeader(label.c_str())) return;
         if (m.skills.empty()) {
             ui::TextSecondary(TR("No skills used yet"));
@@ -273,8 +271,8 @@ private:
             const auto count_text = std::to_string(s.count);
             const auto perc_text = std::format("{:.2f}%", m.Percent(s));
             float cell = tile;
-            if (settings_.show_abs_values) cell = std::max(cell, ImGui::CalcTextSize(count_text.c_str()).x);
-            if (settings_.show_perc_values) cell = std::max(cell, ImGui::CalcTextSize(perc_text.c_str()).x);
+            if (settings_->show_abs_values) cell = std::max(cell, ImGui::CalcTextSize(count_text.c_str()).x);
+            if (settings_->show_perc_values) cell = std::max(cell, ImGui::CalcTextSize(perc_text.c_str()).x);
             if (i > 0) {
                 if (line_x + gap + cell <= avail) {
                     ImGui::SameLine(0, gap);
@@ -292,7 +290,7 @@ private:
             ImGui::PushID(static_cast<int>(i));
             ImGui::InvisibleButton("##skill", ImVec2(cell, tile));
             const bool hovered = ImGui::IsItemHovered();
-            if (ImGui::IsItemClicked() && ctrl && settings_.print_by_click) {
+            if (ImGui::IsItemClicked() && ctrl && settings_->print_by_click) {
                 PostSkill(m, s);
                 tile_clicked = true;
             }
@@ -304,25 +302,26 @@ private:
                 if (dim) ui::TextSecondary("%s", t.c_str());
                 else ImGui::TextUnformatted(t.c_str());
             };
-            if (settings_.show_abs_values) centered(count_text, s.count == 0);
-            if (settings_.show_perc_values) centered(perc_text, true);
+            if (settings_->show_abs_values) centered(count_text, s.count == 0);
+            if (settings_->show_perc_values) centered(perc_text, true);
             ImGui::EndGroup();
             if (hovered) {
                 ImGui::BeginTooltip();
                 ImGui::TextUnformatted(SkillNameOf(s.skill_id).c_str());
                 ImGui::Text(TR("Used %u time%s (%.2f%%)"), s.count, s.count == 1 ? "" : "s", m.Percent(s));
-                if (settings_.print_by_click) ui::TextSecondary(TR("Ctrl+click posts it in party chat"));
+                if (settings_->print_by_click) ui::TextSecondary(TR("Ctrl+click posts it in party chat"));
                 ImGui::EndTooltip();
             }
         }
         const ImVec2 body_max(body_min.x + avail, ImGui::GetItemRectMax().y);
-        if (settings_.print_by_click && ctrl && !tile_clicked && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(body_min, body_max) &&
+        if (settings_->print_by_click && ctrl && !tile_clicked && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(body_min, body_max) &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             PostAll(m);
         }
         ImGui::PopID();
     }
 
+    PartyStatisticsSettings* settings_;
     GW::HookEntry map_entry_;
     GW::HookEntry value_entry_;
     GW::HookEntry value_target_entry_;
@@ -334,11 +333,6 @@ private:
     Clock::time_point next_refresh_{};
 };
 
-}
-
-sdk::IModule* CreatePartyStatistics()
-{
-    return new PartyStatistics();
 }
 
 }

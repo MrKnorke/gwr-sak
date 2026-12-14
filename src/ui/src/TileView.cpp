@@ -24,6 +24,7 @@ struct FilterDef {
 constexpr std::array kFilters = {
     FilterDef{"all", "All"},
     FilterDef{"enabled", "Enabled"},
+    FilterDef{"disabled", "Inactive"},
     FilterDef{"chat", "Chat & Social"},
     FilterDef{"party", "Party & Dungeon Finder"},
     FilterDef{"inventory", "Inventory & Storage"},
@@ -36,12 +37,12 @@ constexpr std::array kFilters = {
 std::string_view GroupOf(const ModuleInfo& m)
 {
     if (!m.builtin || m.game_mod || m.category == Category::Plugin) return "system";
-    static constexpr std::array<std::pair<std::string_view, std::string_view>, 18> kGroups = {{
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 19> kGroups = {{
         {"social_network", "chat"},     {"trade", "chat"},              {"chat_commands", "chat"},
-        {"travel", "party"},            {"party_statistics", "party"},  {"hero_board", "party"},
+        {"travel", "party"},            {"hero_board", "party"},
         {"bonds", "party"},             {"damage", "party"},            {"skill_monitor", "party"},
         {"party_window_compact", "party"},
-        {"inventory_manager", "inventory"}, {"market", "inventory"},    {"loot_beacons", "inventory"},
+        {"inventory_manager", "inventory"}, {"market", "inventory"},    {"loot_beacons", "inventory"}, {"item_collector", "inventory"},
         {"builds", "builds"},           {"build_library", "builds"},    {"hero_builds", "builds"},
         {"ui_storage", "system"},       {"latency", "system"},
     }};
@@ -55,6 +56,7 @@ std::string_view GroupOf(const ModuleInfo& m)
 bool PassesFilter(const ModuleInfo& m, const Profile& profile, std::string_view filter)
 {
     if (filter == "enabled") return profile.IsEnabled(m.id);
+    if (filter == "disabled") return !profile.IsEnabled(m.id);
     for (const auto& f : kFilters) {
         if (filter == f.key && filter != "all") return GroupOf(m) == filter;
     }
