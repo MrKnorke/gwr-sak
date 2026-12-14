@@ -63,7 +63,6 @@ inline namespace damage_impl {
 using Clock = std::chrono::steady_clock;
 namespace V = GW::Packet::StoC::GenericValueID;
 
-constexpr const char* kProf[] = {"", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
 
 // A companion spawned within this window after a party member's skill, and this close to them, is theirs.
 constexpr auto kSpawnWindow = std::chrono::milliseconds(2500);
@@ -1889,7 +1888,7 @@ private:
             prim = it->second.primary;
             sec = it->second.secondary;
         }
-        const auto prof = std::format("{}/{}", kProf[std::min<size_t>(prim, 10)], kProf[std::min<size_t>(sec, 10)]);
+        const auto prof = std::format("{}/{}", gwr::i18n::ProfessionShort(prim), gwr::i18n::ProfessionShort(sec));
         std::vector<std::wstring> out;
         for (const auto& line : damage_line::Member(rank, pct, prof, NameOf(agent_id), PostValues(e, s.extra), combat_s, PostOptions())) {
             out.push_back(text::Widen(line));

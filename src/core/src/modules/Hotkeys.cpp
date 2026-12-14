@@ -8,6 +8,7 @@
 #include "HotkeysApi.h"
 #include "PconsApi.h"
 #include "game/BuildLoader.h"
+#include "game/ChatSuggest.h"
 #include "game/GameText.h"
 #include "game/GameUtil.h"
 
@@ -60,6 +61,25 @@ enum class Action : int {
 constexpr std::array<const char*, static_cast<size_t>(Action::Count)> kActionNames = {
     "Send chat", "Use item", "Drop or use buff", "Target NPC", "Move to", "Send dialog", "Show/hide module", "Pcons on/off", "Load build", "Flag hero",
     "Equip item", "Send game key", "Command pet", "Hotkey group on/off", "All widgets on/off"};
+
+// SendChat: the channel is saved as the first char of Hotkey::text.
+constexpr char kChatChannels[] = {'!', '#', '@', '%', '$', '/'};
+constexpr const char* kChatChannelNames[] = {"Local chat (all)", "Party chat", "Guild chat", "Alliance chat", "Trade chat", "Command (/)"};
+
+int ChatChannelIndex(const std::string& text)
+{
+    if (text.empty()) return 0;
+    const auto* end = std::end(kChatChannels);
+    const auto* it = std::find(std::begin(kChatChannels), end, text.front());
+    return it == end ? 0 : static_cast<int>(it - std::begin(kChatChannels));
+}
+
+// Message without its channel char.
+std::string ChatBody(const std::string& text)
+{
+    if (text.empty()) return {};
+    return std::ranges::find(kChatChannels, text.front()) != std::end(kChatChannels) ? text.substr(1) : text;
+}
 
 constexpr const char* kInstanceNames[] = {"Anywhere", "Outposts", "Explorable areas"};
 constexpr const char* kToggleModes[] = {"Toggle", "On", "Off"};
@@ -575,9 +595,29 @@ private:
         ImGui::SetNextItemWidth(200);
         c |= ImGui::Combo(TR("Action"), &h.action, i18n::TrArray(kActionNames).data(), static_cast<int>(kActionNames.size()));
         switch (static_cast<Action>(h.action)) {
-        case Action::SendChat:
-            c |= ImGui::InputTextWithHint(TR("Message"), TR("/stuck, #party text, !all chat"), &h.text);
+        case Action::SendChat: {
+            int channel = ChatChannelIndex(h.text);
+            std::string body = ChatBody(h.text);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(160);
+            const bool channel_changed = ImGui::Combo(TR("Channel"), &channel, i18n::TrArray(kChatChannelNames).data(), static_cast<int>(std::size(kChatChannelNames)));
+            auto& suggest = suggest_[i];
+            chat_suggest::BeforeInput(suggest);
+            const bool body_changed = ImGui::InputTextWithHint(TR("Message"), channel == 5 ? TR("e.g. stuck, age") : TR("Text to send"), &body,
+                                                               chat_suggest::kFlags, chat_suggest::Callback, &suggest);
+            chat_suggest::Draw(suggest, channel == 5);
+            // A leading slash makes it a command: switch to the command channel, which sends
+            // the text without the slash.
+            if (body_changed && body.starts_with('/')) {
+                channel = 5;
+                body.erase(0, 1);
+            }
+            if (channel_changed || body_changed) {
+                h.text = kChatChannels[channel] + body;
+                c = true;
+            }
             break;
+        }
         case Action::UseItem:
             c |= ImGui::InputTextWithHint(TR("Item model ids"), "e.g. 22752, 28431", &h.ids);
             ui::HelpTooltip(TR("Uses the first matching item in your bags. Model ids are on the wiki or in the Info module."));
@@ -959,10 +999,9 @@ private:
         const auto ids = ParseIds(h.ids);
         switch (static_cast<Action>(h.action)) {
         case Action::SendChat: {
-            if (h.text.empty()) return;
-            const char first = h.text.front();
-            const bool has_channel = std::string_view("!@#$%/").find(first) != std::string_view::npos;
-            game_util::QueueChat(has_channel ? first : '!', text::Widen(has_channel ? h.text.substr(1) : h.text));
+            const std::string body = ChatBody(h.text);
+            if (body.empty()) return;
+            game_util::QueueChat(kChatChannels[ChatChannelIndex(h.text)], text::Widen(body));
             break;
         }
         case Action::UseItem: {
@@ -1168,6 +1207,7 @@ private:
     std::optional<PendingEquip> equip_;
     int recording_ = -1;
     int open_ = -1;
+    std::map<size_t, chat_suggest::State> suggest_;  // command autocomplete of the chat message fields, by hotkey index
     const char* last_skip_ = nullptr;
     uint32_t last_map_ = 0;
     GW::Constants::InstanceType last_type_ = GW::Constants::InstanceType::Loading;

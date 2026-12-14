@@ -251,8 +251,29 @@ Service& S()
 
 }
 
+namespace {
+Guide g_guide;
+int g_guide_frame = -10;
+}
+
+void SetGuide(const Guide& guide)
+{
+    g_guide = guide;
+    g_guide_frame = ImGui::GetFrameCount();
+}
+
+const Guide* CurrentGuide()
+{
+    return ImGui::GetFrameCount() - g_guide_frame <= 1 ? &g_guide : nullptr;
+}
+
 bool QuestMarker(pathing::Vec2* out)
 {
+    if (const Guide* g = CurrentGuide()) {
+        if (!g->has_game) return false;
+        *out = g->game;
+        return true;
+    }
     const GW::Quest* q = GW::QuestMgr::GetActiveQuest();
     if (!q || q->map_to != GW::Map::GetMapID()) return false;
     const float x = q->marker.x, y = q->marker.y;

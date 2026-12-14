@@ -359,7 +359,8 @@ private:
     // A small X at the top right that clears the target. Its own window: the widget is click-through.
     static void DrawCloseButton(const CloseAnchor& anchor)
     {
-        if (!anchor.valid || sdk::LayoutMode()) return;
+        // Always shown and clickable, layout mode (bar open, the default) included.
+        if (!anchor.valid) return;
         const float s = CloseSize();
         ImGui::SetNextWindowPos(ImVec2(anchor.right - s, anchor.top + std::max(0.0f, (anchor.height - s) * 0.5f)));
         ImGui::SetNextWindowSize(ImVec2(s, s));
@@ -369,7 +370,8 @@ private:
         const bool open = ImGui::Begin("##gwr_target_clear", nullptr,
                                        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
                                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);        ImGui::PopStyleVar(3);
+                                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar(3);
         if (open) {
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const bool clicked = ImGui::InvisibleButton("##clear", ImVec2(s, s));
@@ -672,13 +674,12 @@ private:
         if (!ours) return target->level > 0 ? TRF("Lv. {} {}", target->level, name) : name;
 
         // Class first, in the usual short form: "W/Rt Lv. 12 Devona".
-        static constexpr const char* kClasses[] = {"", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
         std::string label = target->level > 0 && target->level < 20 ? TRF("Lv. {} {}", target->level, name) : name;
         const auto prim = static_cast<unsigned>(target->primary);
         const auto sec = static_cast<unsigned>(target->secondary);
         if (prim > 0 && prim < 11) {
-            std::string cls = kClasses[prim];
-            if (sec > 0 && sec < 11) cls += std::string("/") + kClasses[sec];
+            std::string cls = gwr::i18n::ProfessionShort(prim);
+            if (sec > 0 && sec < 11) cls += std::string("/") + gwr::i18n::ProfessionShort(sec);
             label = cls + " " + label;
         }
         return label;

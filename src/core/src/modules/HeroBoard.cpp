@@ -80,7 +80,6 @@ constexpr const int* const* kFormationRows[] = {kFormationA, kFormationB};
 constexpr const char* kRangeNames[] = {"Adjacent", "Nearby", "Area", "Earshot"};
 constexpr float kRangeUnits[] = {GW::Constants::Range::Adjacent, GW::Constants::Range::Nearby, GW::Constants::Range::Area, GW::Constants::Range::Earshot};
 constexpr float kRangeMargin = 20.0f;
-constexpr const char* kProf[] = {"", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
 
 struct Status {
     uint32_t skill_id;
@@ -637,7 +636,9 @@ private:
             t.raw = raw;
             t.since = now;
         }
-        const float elapsed = static_cast<float>(std::min(now - t.since, 30.0));
+        // Only bridge a short gap: a hero that spends energy is not reported between refreshes,
+        // so a longer extrapolation drifts to a full bar while the game shows an empty one.
+        const float elapsed = static_cast<float>(std::min(now - t.since, 2.0));
         return std::clamp(raw + rate_per_sec * elapsed, 0.0f, max_en);
     }
 
@@ -651,7 +652,11 @@ private:
     static float EnergyPips(float regen, float max_en)
     {
         if (std::fabs(regen) > 1.0f) return regen;
-        return max_en > 1.0f ? regen * max_en * 3.0f : 0.0f;
+        if (max_en <= 1.0f) return 0.0f;
+        // As a fraction of the maximum per second (1 pip = 1/3 energy per second) ...
+        const float as_fraction = regen * max_en * 3.0f;
+        // ... but if that gives more than the game's 10 pips the value is energy per second.
+        return std::fabs(as_fraction) <= 10.5f ? as_fraction : regen * 3.0f;
     }
 
     // Small arrows at the right edge of a bar: green up = regeneration, red down = degeneration, one per pip.
@@ -714,8 +719,23 @@ private:
                 max_en = m->max_energy;
                 en_regen = m->energy_regen;
                 if (m->cur_energy >= 0.0f && m->cur_energy <= m->max_energy) {
-                    v.en = ExtrapolateEnergy(l.agent_id, m->cur_energy, m->max_energy, EnergyPips(en_regen, max_en) / 3.0f);
-                    v.en_frac = v.en / m->max_energy;
+                    // Two sources: the map agent's absolute value and the living agent's fraction.
+                    // Either can be stale (a hero that spends energy), so use whichever changed last.
+                    static std::map<uint32_t, std::pair<double, double>> changed;  // map, agent
+                    static std::map<uint32_t, std::pair<float, float>> last;
+                    const double now = ImGui::GetTime();
+                    auto& c = changed[l.agent_id];
+                    auto& ls = last[l.agent_id];
+                    if (std::fabs(ls.first - m->cur_energy) > 0.01f) { ls.first = m->cur_energy; c.first = now; }
+                    if (std::fabs(ls.second - l.energy) > 0.001f) { ls.second = l.energy; c.second = now; }
+                    if (c.second > c.first + 0.01 && l.energy >= 0.0f && l.energy <= 1.0f) {
+                        v.en = l.energy * m->max_energy;
+                        v.en_frac = l.energy;
+                    }
+                    else {
+                        v.en = ExtrapolateEnergy(l.agent_id, m->cur_energy, m->max_energy, EnergyPips(en_regen, max_en) / 3.0f);
+                        v.en_frac = v.en / m->max_energy;
+                    }
                     have_map = true;
                 }
             }
@@ -890,7 +910,7 @@ private:
         if (h.living) {
             const auto p = std::min<size_t>(static_cast<size_t>(h.living->primary), 10);
             const auto sc = std::min<size_t>(static_cast<size_t>(h.living->secondary), 10);
-            prof = std::format("{}{}{}{} ", kProf[p], sc ? "/" : "", kProf[sc], h.living->level);
+            prof = std::format("{}{}{}{} ", gwr::i18n::ProfessionShort(p), sc ? "/" : "", gwr::i18n::ProfessionShort(sc), h.living->level);
         }
     }
 

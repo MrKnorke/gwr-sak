@@ -1770,6 +1770,16 @@ private:
                 for (const auto& p : route.points) pts.push_back(ToScreen(GameToWorld(origin, p.x, p.y)));
                 mg::DashedPolyline(d, pts, kQuestRouteColor, 2.5f);
             }
+            // easyQuest's next stop lies on another map: a straight line from you towards it.
+            const auto* guide = quest_route::CurrentGuide();
+            const auto* me = GW::Agents::GetControlledCharacter();
+            if (guide && guide->has_world && me && std::isfinite(me->pos.x) && std::isfinite(me->pos.y)) {
+                ImVec2 from;
+                if (mg::GamePosToWorldMap(me->pos.x, me->pos.y, &from)) {
+                    const std::vector<ImVec2> pts{ToScreen(from.x, from.y), ToScreen(guide->wx, guide->wy)};
+                    mg::DashedPolyline(d, pts, kQuestRouteColor, 2.5f);
+                }
+            }
         }
 
         for (GW::Quest& q : *log) {

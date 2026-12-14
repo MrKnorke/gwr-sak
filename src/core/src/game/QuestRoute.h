@@ -20,7 +20,20 @@ struct Route {
     std::vector<pathing::Vec2> points;  // start .. goal of the last search; empty unless Ready
 };
 
-// The active quest marker of the current map, without path finding.
+// Where easyQuest currently sends you. While set (call it every frame; it lapses after a frame
+// without a call) it replaces the active quest marker: the route, minimap and mission map lead to
+// `game` when the stop is on this map, and the world map to `world` when it is on another one.
+struct Guide {
+    bool has_game = false;
+    pathing::Vec2 game;
+    bool has_world = false;
+    float wx = 0, wy = 0;  // world map coordinates
+};
+void SetGuide(const Guide& guide);
+// The guide set this or the previous frame, or nullptr.
+const Guide* CurrentGuide();
+
+// The marker the route leads to on the current map (the guide's, else the active quest's), without path finding.
 bool QuestMarker(pathing::Vec2* out);
 
 // Updates the route (once per frame, however often it is called) and returns it.

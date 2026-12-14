@@ -78,7 +78,8 @@
     src/game/TextureHook.cpp
     src/game/MapTextureMod.cpp
     src/game/AoeEffects.cpp
-    src/game/CompassDrawings.cpp)
+    src/game/CompassDrawings.cpp
+    src/game/ChatSuggest.cpp)
 target_include_directories(gwr_core PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(gwr_core PRIVATE gwr_core_logic gwr_gwdat gwr_common gwr_ui gwr_sdk imgui_dx9 gwca delayimp winmm winhttp windowscodecs ole32)
 # gwca.dll is loaded by Core.cpp from the install folder before the first GWCA call.

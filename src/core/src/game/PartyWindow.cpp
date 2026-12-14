@@ -3,6 +3,8 @@
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Party.h>
+#include <GWCA/GameEntities/Agent.h>
+#include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
@@ -113,6 +115,17 @@ std::optional<Layout> Read()
     }
     if (party->others.valid()) {
         for (const auto id : party->others) add_other(id);
+    }
+    // Summoned allies (e.g. a Fire Imp) have a bar in the "Allies" section but are in neither list above:
+    // find them by their bar, which is keyed by agent id like the others.
+    if (pets || allies) {
+        if (const auto* agents = GW::Agents::GetAgentArray()) {
+            for (const GW::Agent* a : *agents) {
+                const auto* l = a ? a->GetAsAgentLiving() : nullptr;
+                if (!l || l->IsPlayer() || l->allegiance == GW::Constants::Allegiance::Enemy || !l->agent_id) continue;
+                add_other(l->agent_id);
+            }
+        }
     }
     if (layout.bars.empty()) return std::nullopt;
     return layout;

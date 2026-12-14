@@ -30,6 +30,7 @@
 #include <gwr/ui/Widgets.h>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Constants/ItemIDs.h>
 #include <GWCA/GameEntities/Frame.h>
 #include <GWCA/GameEntities/Guild.h>
 #include <GWCA/GameEntities/Agent.h>
@@ -982,6 +983,7 @@ public:
         if (ident_kit_) CheckIdentKit();
         if (ident_all_running_) ContinueIdentifyAll();
         if (drop_.item_id) ContinueDrop();
+        if (drink_model_) ContinueDrink();
         if (apply_item_ && Clock::now() - apply_at_ > std::chrono::milliseconds(500)) {
             const GW::UI::WindowPosition* pos = GW::UI::GetWindowPosition(GW::UI::WindowID_InventoryBags);
             const GW::Item* item = GW::Items::GetItemById(std::exchange(apply_item_, 0u));
@@ -2445,16 +2447,31 @@ private:
             }
             panes_.push_back(std::move(pane));
         }
-        // The bags themselves (backpack, belt pouch, bags 1 and 2) for the column under the character.
+        // The five bag slots (backpack, belt pouch, bags 1 and 2, equipment pack) for the column under the
+        // character; a slot without a bag stays as an empty frame.
         bag_icons_.clear();
-        for (auto id = static_cast<int>(Bag::Backpack); id <= static_cast<int>(Bag::Bag_2); ++id) {
+        GW::ItemArray* all_items = GW::Items::GetItemArray();
+        for (auto id = static_cast<int>(Bag::Backpack); id <= static_cast<int>(Bag::Equipment_Pack); ++id) {
             const GW::Bag* bag = GW::Items::GetBag(static_cast<Bag>(id));
-            if (!bag || !bag->items.valid()) continue;
             BagIcon icon;
-            icon.tile = MakeTile(bag->container_item ? GW::Items::GetItemById(bag->container_item) : nullptr, static_cast<Bag>(id), 0);
             icon.title = BagTitle(static_cast<Bag>(id));
-            icon.total = bag->items.size();
-            for (uint32_t i = 0; i < bag->items.size(); ++i) icon.used += bag->items[i] ? 1u : 0u;
+            if (bag && bag->items.valid()) {
+                // The bag item points back at the bag it opens (bag_equipped); container_item as fallback.
+                const GW::Item* bag_item = nullptr;
+                if (all_items && all_items->valid()) {
+                    for (const GW::Item* item : *all_items) {
+                        if (item && item->bag_equipped == bag) {
+                            bag_item = item;
+                            break;
+                        }
+                    }
+                }
+                if (!bag_item && bag->container_item) bag_item = GW::Items::GetItemById(bag->container_item);
+                icon.tile = MakeTile(bag_item, static_cast<Bag>(id), 0);
+                icon.present = true;
+                icon.total = bag->items.size();
+                for (uint32_t i = 0; i < bag->items.size(); ++i) icon.used += bag->items[i] ? 1u : 0u;
+            }
             bag_icons_.push_back(std::move(icon));
         }
         BuildCharacter();
@@ -3277,6 +3294,13 @@ private:
             const ImVec2 p1 = ImGui::GetItemRectMax();
             ImDrawList* draw = ImGui::GetWindowDrawList();
             const float rounding = 4.0f * s;
+            if (!b.present) {
+                // No bag in this slot: an empty frame, like the game's bag bar.
+                draw->AddRect(p0, p1, ui::WithAlpha(ui::color::Hairline, hovered ? 0.8f : 0.4f), rounding);
+                if (hovered) ImGui::SetTooltip("%s\n%s", b.title.c_str(), TR("No bag equipped"));
+                ImGui::PopID();
+                continue;
+            }
             draw->AddRectFilled(p0, p1, hovered ? ui::color::SurfaceHover : ui::color::SurfaceRaised, rounding);
             const float pad = 3.0f * s;
             if (const ImTextureID icon = b.tile.item_id ? gw_dat::ItemIcon(b.tile.icon_file) : ImTextureID{}) {
@@ -3755,7 +3779,60 @@ private:
         if (ImGui::MenuItem(in_bags ? TR("Move to storage") : TR("Move to bags"), TR("Ctrl+click"), false, movable)) RequestMove(t, false, stale);
         if (t.quantity > 1 && ImGui::MenuItem(TR("Move how many..."), TR("Ctrl+Shift+click"), false, movable)) RequestMove(t, true, stale);
         DrawKitItems(t);
+        DrawDrinkItems(t, stale);
         DrawDropDestroyItems(t, stale, in_bags);
+    }
+
+    // --- Drink all: uses every alcohol of the clicked kind from the bags, one per tick.
+    static bool IsAlcohol(uint32_t model)
+    {
+        namespace I = GW::Constants::ItemID;
+        switch (model) {
+        case I::Eggnog: case I::DwarvenAle: case I::HuntersAle: case I::Absinthe: case I::WitchsBrew: case I::Ricewine:
+        case I::ShamrockAle: case I::Cider: case I::BottleOfJuniberryGin: case I::BottleOfVabbianWine: case I::ZehtukasJug:
+        case I::Grog: case I::SpikedEggnog: case I::AgedDwarvenAle: case I::AgedHuntersAle: case I::FlaskOfFirewater:
+        case I::KrytanBrandy: case I::Keg: return true;
+        default: return false;
+        }
+    }
+
+    void DrawDrinkItems(const Tile& t, bool stale)
+    {
+        if (t.bag < Bag::Backpack || t.bag > Bag::Bag_2) return;
+        const GW::Item* item = GW::Items::GetItemById(t.item_id);
+        if (!item || !IsAlcohol(item->model_id)) return;
+        if (drink_model_) {
+            if (ImGui::MenuItem(TR("Stop drinking"))) drink_model_ = 0;
+            return;
+        }
+        if (ImGui::MenuItem(TR("Drink all"), nullptr, false, !stale && IsMapReady())) {
+            drink_model_ = item->model_id;
+            drink_next_ = Clock::now();
+            drink_count_ = 0;
+        }
+    }
+
+    // Update (game thread) while "Drink all" runs.
+    void ContinueDrink()
+    {
+        if (!IsMapReady()) {
+            drink_model_ = 0;
+            return;
+        }
+        if (Clock::now() < drink_next_) return;
+        for (Bag b = Bag::Backpack; b <= Bag::Bag_2; b = static_cast<Bag>(static_cast<int>(b) + 1)) {
+            const GW::Bag* bag = GW::Items::GetBag(b);
+            if (!bag || !bag->items.valid()) continue;
+            for (const GW::Item* item : bag->items) {
+                if (!item || item->model_id != drink_model_) continue;
+                GW::Items::UseItem(item);
+                ++drink_count_;
+                drink_next_ = Clock::now() + std::chrono::milliseconds(750);
+                return;
+            }
+        }
+        sdk::Toast(sdk::LogLevel::Info, TRF("Drank {} items", drink_count_));
+        drink_model_ = 0;
     }
 
     // Drop puts the item on the ground (explorable areas only, like dragging it out of the bags
@@ -4194,6 +4271,7 @@ private:
     struct BagIcon {
         Tile tile;  // the bag item itself
         std::string title;
+        bool present = false;  // false: no bag in this slot
         uint32_t used = 0;
         uint32_t total = 0;
     };
@@ -4253,6 +4331,9 @@ private:
         Clock::time_point at{};
     };
     PendingDrop drop_;
+    uint32_t drink_model_ = 0;  // Drink all: model id being drunk, 0 = idle
+    int drink_count_ = 0;
+    Clock::time_point drink_next_{};
 
     Bag split_to_bag_ = Bag::None;
     uint32_t split_to_slot_ = 0;

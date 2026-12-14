@@ -1353,6 +1353,20 @@ private:
         pathing::Vec2 me;
         uint32_t layer = 0;
         const bool have_me = PlayerPos(&me, &layer);
+        {
+            // The map lines (route, minimap, world map) lead to the same stop the widget points at.
+            quest_route::Guide guide;
+            if (next->map == map_ && have_me) {
+                guide.has_game = true;
+                guide.game = next->kind == StopKind::Marker ? next->marker : LivePos(*next);
+            }
+            else if (next->place.has_world) {
+                guide.has_world = true;
+                guide.wx = next->place.wx;
+                guide.wy = next->place.wy;
+            }
+            quest_route::SetGuide(guide);
+        }
         if (next->map == map_ && have_me && next->kind == StopKind::Marker) {
             WayTo(me, layer, next->marker, g);
             g.arrived = std::hypot(next->marker.x - me.x, next->marker.y - me.y) < kMarkerReached;

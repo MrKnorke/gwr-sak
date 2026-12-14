@@ -8,8 +8,10 @@
 // player and switches to the ignore list.
 #include "BuiltinModules.h"
 #include "ChatLineLogic.h"
+#include "game/ChatSuggest.h"
 #include "game/GameText.h"
 #include "game/GameUtil.h"
+#include "game/SkillIcons.h"
 
 #include <gwr/I18n.h>
 #include <gwr/Json.h>
@@ -35,6 +37,7 @@
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
+#include <GWCA/Managers/SkillbarMgr.h>
 #include <GWCA/Managers/TradeMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 
@@ -139,7 +142,51 @@ struct ChatEntry {
     std::wstring source;        // announcements: the line as received, to spot repeats
     bool news = false;          // world news (Hall of Heroes, titles, favor of the gods)
     int64_t time = 0;
+    // Build links "[Name;code]" in the text: shown as the code with the skill bar below.
+    bool builds_parsed = false;
+    std::string builds_for;
+    std::string shown;
+    std::vector<std::array<uint32_t, 8>> builds;
 };
+
+// Finds the "[Name;code]" build links of a line (GW template codes) and keeps their skill bars; the
+// text shown is the line with every link reduced to its code.
+void ParseBuilds(ChatEntry& e)
+{
+    if (e.builds_parsed && e.builds_for == e.text) return;
+    e.builds_parsed = true;
+    e.builds_for = e.text;
+    e.shown.clear();
+    e.builds.clear();
+    const std::string& t = e.text;
+    size_t i = 0;
+    while (i < t.size()) {
+        const size_t open = t.find('[', i);
+        if (open == std::string::npos) break;
+        const size_t close = t.find(']', open);
+        if (close == std::string::npos) break;
+        const size_t semi = t.rfind(';', close);
+        if (semi != std::string::npos && semi > open) {
+            size_t a = semi + 1, b = close;
+            while (a < b && t[a] == ' ') ++a;
+            while (b > a && t[b - 1] == ' ') --b;
+            const std::string code = t.substr(a, b - a);
+            GW::SkillbarMgr::SkillTemplate st{};
+            if (!code.empty() && GW::SkillbarMgr::DecodeSkillTemplate(st, code.c_str())) {
+                std::array<uint32_t, 8> skills{};
+                for (size_t k = 0; k < 8; ++k) skills[k] = static_cast<uint32_t>(st.skills[k]);
+                e.builds.push_back(skills);
+                e.shown.append(t, i, open - i);
+                e.shown += code;
+                i = close + 1;
+                continue;
+            }
+        }
+        e.shown.append(t, i, close + 1 - i);
+        i = close + 1;
+    }
+    if (i < t.size()) e.shown.append(t, i, std::string::npos);
+}
 
 struct GroupChat {
     GW::Chat::Channel channel;
@@ -537,6 +584,7 @@ public:
         trade_.Terminate();
         GW::UI::RemoveUIMessageCallback(&chat_entry_);
         GW::UI::RemoveUIMessageCallback(&whisper_entry_);
+        chat_suggest::SetUsage(nullptr);
         SavePrivateChats(true);
     }
 
@@ -673,6 +721,7 @@ private:
     }
 
     bool swallow_enter_char_ = false;
+    chat_suggest::State suggest_;  // command autocomplete of the chat input
 
     // Opens the topmost chat of the list with unread messages (group chats first, then private
     // chats by recency, as drawn). Returns whether there was one.
@@ -1747,6 +1796,7 @@ private:
         for (const int i : order) {
             PrivateChat& chat = private_[i];
             const Contact* contact = FindFriend(chat.name);
+            if (contact) continue;  // friends chat inside their friend entry
             const std::string& title = contact ? contact->DisplayName() : chat.name_utf8;
             if (!search_.empty() && !text::ContainsIgnoreCase(title, search_) && !text::ContainsIgnoreCase(chat.name_utf8, search_)) continue;
             if (!any) SectionLabel(TR("Private chats"));
@@ -1810,9 +1860,28 @@ private:
             PushUuid(c);
             const ImVec2 row_start = ImGui::GetCursorScreenPos();
             ImGui::SetNextItemAllowOverlap();  // the row buttons sit on top
-            const bool open_clicked = ImGui::InvisibleButton("##open", ImVec2(ImGui::GetContentRegionAvail().x, RowHeight()));
+            const float row_w = ImGui::GetContentRegionAvail().x;
+            const bool open_clicked = ImGui::InvisibleButton("##open", ImVec2(row_w, RowHeight()));
             ImGui::SetCursorScreenPos(row_start);
-            BeginContactRow(c, Subtitle(c), 2, false);
+            // The chat with a friend lives in the friend's own entry: last line, time, unread badge.
+            std::string subtitle = Subtitle(c);
+            std::string last_time;
+            int unread = 0;
+            {
+                std::scoped_lock lock(chat_mutex_);
+                const std::wstring target = c.TargetName();
+                for (PrivateChat& chat : private_) {
+                    if (chat.messages.empty() || !SameName(chat.name, target)) continue;
+                    ChatEntry& last = chat.messages.back();
+                    subtitle = last.own ? TRF("You: {}", Resolve(last)) : Resolve(last);
+                    last_time = Time(last.time);
+                    unread = chat.unread;
+                    break;
+                }
+            }
+            BeginRow(c.DisplayName(), subtitle, Avatar{"user", ui::color::TextMuted, ui::color::SurfaceRaised, StatusColor(c.status)},
+                     58 * f_ + ButtonsWidth(2));
+            DrawTimeAndUnread(row_start, row_w, last_time, unread);
             if (RowButton("##invite", "users", TR("Invite to party"), c.Online())) Invite(c);
             if (RowButton("##remove", "user-minus", TR("Remove friend"), true, ui::color::Error)) {
                 pending_remove_ = c;
@@ -2054,7 +2123,7 @@ private:
                         chat.unread = 0;
                         MarkDirtyLocked();
                     }
-                    DrawMessages(chat.messages, ui::color::Accent, false, TR("No messages yet. Whispers with this player appear here."));
+                    DrawMessages(chat.messages, ui::color::Accent, true, TR("No messages yet. Whispers with this player appear here."), false, false);
                 }
             }
             DrawMessageMenu();
@@ -2088,7 +2157,7 @@ private:
 
     // `names`: show the sender above the first bubble of a run (group chats; a private chat has
     // only one partner).
-    void DrawMessages(std::deque<ChatEntry>& messages, ImU32 accent_color, bool names, const char* empty, bool split_sender = false)
+    void DrawMessages(std::deque<ChatEntry>& messages, ImU32 accent_color, bool names, const char* empty, bool split_sender = false, bool tint = true)
     {
         ImGui::Dummy(ImVec2(0, 6 * f_));
         if (messages.empty()) {
@@ -2183,21 +2252,27 @@ private:
             const bool first_of_run = !previous_sender || *previous_sender != e.sender;
             previous_sender = &e.sender;
             const bool show_name = names && !e.own && first_of_run;
-            const std::string shown = text.empty() ? "..." : text;
+            ParseBuilds(e);
+            const std::string shown = text.empty() ? "..." : (e.builds.empty() ? text : e.shown);
             const std::string time = stamps ? Time(e.time) : std::string();
             const float wrap = max_bubble - pad.x * 2;
             const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, wrap, shown.c_str());
+            // Skill bar of every build link: 8 icons in a row below the text.
+            const float gap = 2 * f_;
+            const float icon = std::min(28 * f_, (wrap - 7 * gap) / 8);
+            const float bar_w = 8 * icon + 7 * gap;
+            const float bars_h = e.builds.empty() ? 0.0f : static_cast<float>(e.builds.size()) * (icon + gap) + 2 * f_;
             const ImVec2 time_size = font->CalcTextSizeA(small_size, FLT_MAX, 0, time.c_str());
             const float name_w = show_name ? bold->CalcTextSizeA(small_size, FLT_MAX, 0, e.sender.c_str()).x : 0.0f;
             const float name_h = show_name ? small_size + 3 * f_ : 0.0f;
-            const float content_w = std::max({ts.x, name_w, time_size.x});
+            const float content_w = std::max({ts.x, name_w, time_size.x, e.builds.empty() ? 0.0f : bar_w});
             const float bw = std::min(max_bubble, content_w + pad.x * 2);
-            const float bh = pad.y + name_h + ts.y + stamp_h + pad.y;
+            const float bh = pad.y + name_h + ts.y + bars_h + stamp_h + pad.y;
             const float top = pos.y + (first_of_run ? 6 * f_ : 2 * f_);
             const float x = e.own ? pos.x + avail - margin - bw : pos.x + margin;
             const ImVec2 b0(x, top);
             const ImVec2 b1(x + bw, top + bh);
-            const ImU32 bg = e.own ? own_bg : (cs.tint_by_channel && names ? ui::WithAlpha(accent_color, 0.22f) : other_bg);
+            const ImU32 bg = e.own ? own_bg : (cs.tint_by_channel && names && tint ? ui::WithAlpha(accent_color, 0.22f) : other_bg);
             draw->AddRectFilled(b0, b1, bg, 9 * f_);
             if (first_of_run) {
                 // Little tail at the top corner of the first bubble of a run.
@@ -2211,6 +2286,16 @@ private:
             }
             draw->AddText(font, size, ImVec2(b0.x + pad.x, y), text_color, shown.c_str(), nullptr, wrap);
             y += ts.y + 2 * f_;
+            for (const auto& skills : e.builds) {
+                for (size_t k = 0; k < 8; ++k) {
+                    const ImVec2 a(b0.x + pad.x + static_cast<float>(k) * (icon + gap), y);
+                    const ImVec2 b(a.x + icon, a.y + icon);
+                    if (skills[k] == 0) draw->AddRect(a, b, IM_COL32(255, 255, 255, 50));
+                    else skill_icons::Draw(draw, skills[k], a, b);
+                }
+                y += icon + gap;
+            }
+            if (!e.builds.empty()) y += 2 * f_;
             if (stamps) draw->AddText(font, small_size, ImVec2(b1.x - pad.x - time_size.x, y), ui::WithAlpha(ui::color::Text, 0.55f), time.c_str());
             context(e, b0, b1, text);
             ImGui::Dummy(ImVec2(avail, top - pos.y + bh));
@@ -2233,6 +2318,7 @@ private:
         const bool is_friend = player && FindFriend(text::Widen(name)) != nullptr;
         if (ImGui::MenuItem(is_friend ? TR("Already on your friend list") : TR("Add friend"), nullptr, false, player && !is_friend)) AddFriend(name);
         if (ImGui::MenuItem(TR("Invite to party"), nullptr, false, player)) InvitePlayer(text::Widen(name), name);
+        if (ImGui::MenuItem(TR("Send private message"), nullptr, false, player)) OpenPrivateWith(text::Widen(name));
         if (ImGui::MenuItem(TR("Copy text"), nullptr, false, !menu_text_.empty())) ImGui::SetClipboardText(menu_text_.c_str());
         ImGui::EndPopup();
     }
@@ -2265,9 +2351,15 @@ private:
         }
         char buf[chat_line::kMaxChat * 3 + 1]{};
         strncpy_s(buf, chat_input_.c_str(), _TRUNCATE);
-        const bool enter = ImGui::InputTextWithHint("##chatinput", hint.c_str(), buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue);
+        chat_suggest::SetUsage(&settings_.command_uses);
+        chat_suggest::BeforeInput(suggest_);
+        bool enter = ImGui::InputTextWithHint("##chatinput", hint.c_str(), buf, sizeof(buf), ImGuiInputTextFlags_EnterReturnsTrue | chat_suggest::kFlags,
+                                              chat_suggest::Callback, &suggest_);
         chat_input_ = buf;
         ImGui::PopStyleVar(2);
+        chat_suggest::Draw(suggest_);
+        // Enter on a suggestion picked with the arrow keys takes it instead of sending.
+        if (enter && chat_suggest::AcceptOnEnter(suggest_)) enter = false;
         ImGui::SameLine();
 
         // Round send button.
@@ -2288,6 +2380,11 @@ private:
             // A leading slash is a command (/bonus, /ff, ...), not text for the channel: send it
             // on the command channel so the game and our own chat commands run it.
             if (message.size() > 1 && message.front() == L'/') {
+                // Counts for the "most used" commands and the order of the suggestions.
+                if (const std::string key = chat_suggest::UsageKey(text::Trim(chat_input_)); !key.empty()) {
+                    ++settings_.command_uses[key];
+                    RequestSave();
+                }
                 game_util::QueueChat('/', message.substr(1));
             }
             else if (!whisper_to.empty()) {

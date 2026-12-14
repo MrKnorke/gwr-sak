@@ -46,6 +46,16 @@ template <std::size_t N>
     return result;
 }
 
+// Short profession tag (index 0-10 as in the game: none, W, R, Mo, N, Me, E, A, Rt, P, D) in the
+// current language; German uses the game's own tags (K, W, Mö, N, Me, El, A, R, Pa, D).
+[[nodiscard]] inline const char* ProfessionShort(std::size_t index)
+{
+    static constexpr const char* en[] = {"", "W", "R", "Mo", "N", "Me", "E", "A", "Rt", "P", "D"};
+    static constexpr const char* de[] = {"", "K", "W", "M\xC3\xB6", "N", "Me", "El", "A", "R", "Pa", "D"};
+    if (index > 10) index = 0;
+    return Current() == Language::German ? de[index] : en[index];
+}
+
 // std::format with a translated format string; falls back to the English one if the
 // translation does not match the arguments.
 template <class... Args>

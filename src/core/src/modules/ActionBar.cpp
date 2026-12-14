@@ -21,6 +21,7 @@
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 
 #include <imgui.h>
@@ -29,6 +30,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <map>
 #include <optional>
 #include <gwr/I18n.h>
 
@@ -58,7 +60,8 @@ struct Bar {
     bool vertical = false;
     bool locked = false;           // right-click no longer changes the slots
     int size = 44;                 // slot size in pixels at 100% UI scale
-    std::vector<Slot> items;       // always kMaxSlots long, so shrinking a bar loses nothing
+    std::vector<Slot> items;       // default slots, copied for a character seen for the first time
+    std::map<std::string, std::vector<Slot>> items_by_character;  // each character's own slots, kMaxSlots long
 };
 
 struct ActionBarSettings {
@@ -122,6 +125,7 @@ std::string ItemName(const GW::Item* item)
 void EnsureSlots(Bar& bar)
 {
     bar.items.resize(kMaxSlots);
+    for (auto& entry : bar.items_by_character) entry.second.resize(kMaxSlots);
     bar.slots = std::clamp(bar.slots, 1, static_cast<int>(kMaxSlots));
     bar.size = std::clamp(bar.size, 24, 96);
 }
@@ -140,6 +144,7 @@ public:
 
     void __cdecl Update(float) override
     {
+        if (const wchar_t* name = GW::PlayerMgr::GetPlayerName(); name && *name) character_ = text::Narrow(name);
         const auto now = std::chrono::steady_clock::now();
         if (now - last_scan_ >= std::chrono::milliseconds(400)) {
             last_scan_ = now;
@@ -167,7 +172,7 @@ public:
             RequestSave();
         }
         ImGui::SameLine();
-        ui::TextSecondary(TR("Click a slot to use it, right-click it in game to change it. Move the bars with the Ctrl+F12 bar."));
+        ui::TextSecondary(TR("Click a slot to use it, right-click it in game to change it. While the Ctrl+F12 bar is open, drag a slot to move its bar."));
         int remove = -1;
         for (size_t b = 0; b < settings_.bars.size(); ++b) {
             auto& bar = settings_.bars[b];
@@ -190,9 +195,9 @@ public:
                 EnsureSlots(bar);
                 for (size_t i = 0; i < static_cast<size_t>(bar.slots); ++i) {
                     ImGui::PushID(static_cast<int>(i));
-                    const auto label = std::format("{}: {}###slot", i + 1, SlotLabel(bar.items[i]));
+                    const auto label = std::format("{}: {}###slot", i + 1, SlotLabel(Items(bar)[i]));
                     if (ImGui::Button(label.c_str(), ImVec2(260 * sdk::Scale(), 0))) ImGui::OpenPopup("pick");
-                    changed |= DrawPicker(bar.items[i]);
+                    changed |= DrawPicker(Items(bar)[i]);
                     ImGui::PopID();
                 }
                 if (ImGui::SmallButton(TR("Delete this bar"))) remove = static_cast<int>(b);
@@ -207,6 +212,18 @@ public:
     }
 
 private:
+    // The slots of the character you are playing; a character seen for the first time starts with a copy of the defaults.
+    std::vector<Slot>& Items(Bar& bar)
+    {
+        if (character_.empty()) return bar.items;
+        auto it = bar.items_by_character.find(character_);
+        if (it == bar.items_by_character.end()) {
+            it = bar.items_by_character.emplace(character_, bar.items).first;
+            it->second.resize(kMaxSlots);
+        }
+        return it->second;
+    }
+
     struct PendingEquip {
         uint32_t item_id = 0;
         std::chrono::steady_clock::time_point start;
@@ -466,7 +483,7 @@ private:
             for (size_t i = 0; i < static_cast<size_t>(bar.slots); ++i) {
                 if (i > 0 && !bar.vertical) ImGui::SameLine();
                 ImGui::PushID(static_cast<int>(i));
-                changed |= DrawSlot(bar, bar.items[i], i, size, layout);
+                changed |= DrawSlot(bar, Items(bar)[i], i, size, layout);
                 ImGui::PopID();
             }
             if (layout) ImGui::TextDisabled("%s", bar.name.c_str());
@@ -536,11 +553,25 @@ private:
             ImGui::SetTooltip("%s", (empty ? std::string(TR("Right-click to choose")) : SlotLabel(slot)).c_str());
         }
         bool changed = backfilled;
-        if (!layout) {
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !empty) Activate(slot);
-            if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !bar.locked) ImGui::OpenPopup("pick");
-            else if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && empty && !bar.locked) ImGui::OpenPopup("pick");
+        // Slots work whether or not the Ctrl+F12 bar is open (it is open by default after login).
+        // While it is open, dragging a slot moves its bar, so a slot fires on release instead of on press.
+        auto& io = ImGui::GetIO();
+        bool left_click = false;
+        if (layout) {
+            if (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                const ImVec2 pos = ImGui::GetWindowPos();
+                ImGui::SetWindowPos(ImVec2(pos.x + io.MouseDelta.x, pos.y + io.MouseDelta.y));
+            }
+            const float threshold = io.MouseDragThreshold;
+            left_click = ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) && hovered &&
+                         io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] < threshold * threshold;
         }
+        else {
+            left_click = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        }
+        if (left_click && !empty) Activate(slot);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !bar.locked) ImGui::OpenPopup("pick");
+        else if (left_click && empty && !bar.locked) ImGui::OpenPopup("pick");
         changed |= DrawPicker(slot);
         (void)index;
         return changed;
@@ -556,6 +587,7 @@ private:
 
     std::vector<BagItem> bag_items_;
     std::chrono::steady_clock::time_point last_scan_{};
+    std::string character_;
     std::optional<PendingEquip> equip_;
     std::string filter_;
 };

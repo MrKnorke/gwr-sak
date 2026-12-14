@@ -181,8 +181,70 @@ bool HotkeyPressed(WPARAM vk)
 
 // --- Window procedure ----------------------------------------------------------
 
+// Diagnostics: who takes the focus when the game minimizes itself (alt-tab, map change).
+std::string ProcessName(DWORD pid)
+{
+    std::string name = std::format("pid {}", pid);
+    if (const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) {
+        wchar_t path[MAX_PATH]{};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &size)) {
+            const std::wstring_view full(path, size);
+            const auto slash = full.find_last_of(L"\\/");
+            name += " " + text::Narrow(slash == std::wstring_view::npos ? full : full.substr(slash + 1));
+        }
+        CloseHandle(p);
+    }
+    return name;
+}
+
+std::string DescribeWindow(HWND w)
+{
+    if (!w) return "none";
+    wchar_t cls[128]{}, title[128]{};
+    GetClassNameW(w, cls, 128);
+    GetWindowTextW(w, title, 128);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    return std::format("class '{}' title '{}' {}", text::Narrow(cls), text::Narrow(title), ProcessName(pid));
+}
+
+void LogWindowMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    switch (message) {
+    case WM_ACTIVATEAPP: {
+        DWORD pid = 0;
+        if (const HANDLE t = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(lparam))) {
+            pid = GetProcessIdOfThread(t);
+            CloseHandle(t);
+        }
+        log::Info("[window] WM_ACTIVATEAPP {} other app: {} foreground: {}", wparam ? "activated" : "deactivated", pid ? ProcessName(pid) : "-",
+                  DescribeWindow(GetForegroundWindow()));
+        break;
+    }
+    case WM_KILLFOCUS:
+        log::Info("[window] WM_KILLFOCUS focus to: {}", DescribeWindow(reinterpret_cast<HWND>(wparam)));
+        break;
+    case WM_SIZE:
+        if (wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
+            log::Info("[window] WM_SIZE {} {}x{} iconic={} foreground: {}",
+                      wparam == SIZE_MINIMIZED ? "minimized" : wparam == SIZE_MAXIMIZED ? "maximized" : "restored", LOWORD(lparam), HIWORD(lparam),
+                      IsIconic(hwnd) != FALSE, DescribeWindow(GetForegroundWindow()));
+        }
+        break;
+    case WM_SYSCOMMAND:
+        if ((wparam & 0xFFF0) == SC_MINIMIZE || (wparam & 0xFFF0) == SC_RESTORE) {
+            log::Info("[window] WM_SYSCOMMAND {}", (wparam & 0xFFF0) == SC_MINIMIZE ? "SC_MINIMIZE" : "SC_RESTORE");
+        }
+        break;
+    default:
+        break;
+    }
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+    LogWindowMessage(hwnd, message, wparam, lparam);
     if (g_phase != Phase::Running || !overlay::Ready()) return CallWindowProcW(g_old_wndproc, hwnd, message, wparam, lparam);
 
     switch (message) {
@@ -270,6 +332,26 @@ void ShutdownOnRenderThread()
     g_render_done = true;
 }
 
+bool DisplayStable()
+{
+    using Clock = std::chrono::steady_clock;
+    static SIZE last{};
+    static Clock::time_point changed{};
+    const auto now = Clock::now();
+    RECT rc{};
+    if (!g_hwnd || IsIconic(g_hwnd) || !GetClientRect(g_hwnd, &rc) || rc.right <= 0 || rc.bottom <= 0) {
+        changed = now;
+        return false;
+    }
+    const SIZE size{rc.right, rc.bottom};
+    if (size.cx != last.cx || size.cy != last.cy) {
+        if (last.cx != 0) log::Info("[window] client size {}x{} -> {}x{}", last.cx, last.cy, size.cx, size.cy);
+        last = size;
+        changed = now;
+    }
+    return now - changed >= std::chrono::milliseconds(1500);
+}
+
 void __cdecl OnRender(IDirect3DDevice9* device)
 {
     if (g_render_done) return;
@@ -294,6 +376,11 @@ void __cdecl OnRender(IDirect3DDevice9* device)
     // frame; without the hook they are drawn here, still below the ImGui overlay.
     world_renderer::EndFrame(device);
 
+    // While the game window is minimized or changing size (fullscreen mode switch after alt-tab, at
+    // start-up, on map change) no ImGui frame runs: ImGui would clamp every window into the small
+    // temporary client area and save those positions, and all windows end up in the top left corner.
+    if (!DisplayStable()) return;
+
     overlay::BeginFrame();
     if (game::ShouldDrawOverlay()) {
         g_modules.Draw();
@@ -306,6 +393,9 @@ void __cdecl OnRender(IDirect3DDevice9* device)
 
 void __cdecl OnDeviceReset(IDirect3DDevice9*)
 {
+    RECT rc{};
+    if (g_hwnd) GetClientRect(g_hwnd, &rc);
+    log::Info("[window] device reset, client {}x{} iconic={}", rc.right, rc.bottom, g_hwnd && IsIconic(g_hwnd));
     overlay::OnDeviceReset();
 }
 
