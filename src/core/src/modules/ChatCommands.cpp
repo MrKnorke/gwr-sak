@@ -72,7 +72,6 @@ constexpr std::array kCommands = {
     CommandDef{L"fps", "/fps <limit> - set the frame limit (0 = off)."},
     CommandDef{L"show", "/show <module> - show a GWR SAK widget or window."},
     CommandDef{L"hide", "/hide <module> - hide a GWR SAK widget or window."},
-    CommandDef{L"age", "Show the time spent in this instance."},
     CommandDef{L"zoom", "/zoom <distance> - set the maximum camera distance (no value = default 900)."},
     CommandDef{L"fov", "/fov <degrees> - set the camera field of view (no value = show)."},
     CommandDef{L"camera", "/camera unlock|lock - free the camera from its limits."},
@@ -242,11 +241,6 @@ void __cdecl OnCommand(GW::HookStatus*, const wchar_t* cmd_in, int argc, const L
         modules.MarkProfileDirty();
         modules.ApplyProfile();
     }
-    else if (cmd == L"age") {
-        const uint32_t ms = GW::Map::GetInstanceTime();
-        const uint32_t s = ms / 1000;
-        Info(TRF("Instance time: {:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60));
-    }
     else if (cmd == L"zoom") {
         const float dist = ParseNumber(arg1.c_str(), &number) ? static_cast<float>(number) : 900.f;
         GW::GameThread::Enqueue([dist] { GW::CameraMgr::SetMaxDist(dist); });
@@ -335,7 +329,7 @@ public:
             }
             ImGui::EndTable();
         }
-        ImGui::TextDisabled(TR("Other modules add their own: /tp (Travel), /dmg (Damage), /ping (Latency), /zm /zb ... (Daily Quests), /trade (Trade)."));
+        ImGui::TextDisabled(TR("Other modules add their own: /tp (Travel), /dmg (Damage), /ping (Latency), /zm /zb ... (easyQuest), /trade (Trade)."));
     }
 
 private:

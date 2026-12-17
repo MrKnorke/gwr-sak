@@ -26,6 +26,21 @@ bool IsWorldNews(std::wstring_view line)
     }
 }
 
+bool IsGameInfo(std::wstring_view line)
+{
+    if (line.empty()) return false;
+    // Codes as in the Chat Filter.
+    switch (line[0]) {
+    case 0x88E: case 0x8A5: case 0x8A6: case 0x8A7: case 0x8AB:  // invalid target
+    case 0x8C1: case 0x8C2: case 0x8C3: case 0x8C4:
+    case 0x7FC:                                                  // "You picked up: <item>"
+        return true;
+    case 0x8101:
+        return line.size() >= 2 && (line[1] == 0x3E3 || line[1] == 0x6FD);  // invalid target
+    default: return false;
+    }
+}
+
 std::wstring Literal(std::wstring_view s, size_t from, size_t until)
 {
     const size_t start = s.find(kLiteral, from);

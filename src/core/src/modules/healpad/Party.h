@@ -24,6 +24,10 @@ struct Layout {
 // Render thread.
 const std::optional<Layout>& Bars();
 
+// The rows of the "Companions" window (pets, allies, minions, summons moved out of the party
+// window), as bars of their own. Empty while that window is not shown. Not cached.
+std::optional<Layout> ExtraBars();
+
 enum class Instance { Loading, Outpost, Explorable };
 Instance CurrentInstance();
 

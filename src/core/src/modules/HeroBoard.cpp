@@ -5,13 +5,17 @@
 #include "BuiltinModules.h"
 #include "game/BuildLoader.h"
 #include "game/GameText.h"
+#include "game/GameUtil.h"
 #include "game/HeroNicknames.h"
 #include "game/PartyWindow.h"
 #include "game/SkillIcons.h"
 #include "game/WorldRenderer.h"
+#include "BuildLibraryLogic.h"
 #include "PartyStatsPanel.h"
+#include "RandomizeLogic.h"
 
 #include <gwr/I18n.h>
+#include <gwr/TextUtil.h>
 #include <gwr/sdk/ModuleBase.h>
 #include <gwr/ui/Widgets.h>
 
@@ -19,7 +23,9 @@
 #include <GWCA/Constants/Skills.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Attribute.h>
 #include <GWCA/GameEntities/Hero.h>
+#include <GWCA/GameEntities/Map.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
@@ -35,10 +41,13 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <format>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <string>
 #include <vector>
@@ -50,6 +59,7 @@ inline namespace heroboard_impl {
 struct CustomFormation {
     std::string name;
     std::string rows;
+    int shape = 0;  // 0 straight rows, 1 crescent (arcs around the centre)
 };
 
 struct HeroBoardSettings {
@@ -59,9 +69,11 @@ struct HeroBoardSettings {
     bool show_nick_bar = true;
     bool show_formation_bar = true;
     int formation = 0;
+    int add_hero_sort = 0;  // "Add heroes" list: 0 class > name, 1 name only
     std::vector<CustomFormation> custom_formations;
     int spacing_range = 0;
     std::map<std::string, std::string> nicknames;  // hero id -> nickname
+    std::map<std::string, std::string> merc_names;  // hero id -> mercenary character name seen in the party
     PartyStatisticsSettings stats;
 };
 
@@ -69,14 +81,25 @@ enum class Mode { Compact, Medium, Max };
 
 constexpr const char* kModeNames[] = {"Automatic", "One line per hero", "Standard", "Standard, sorted status"};
 constexpr const char* kBehaviorNames[] = {"Fight", "Guard", "Avoid combat"};
-constexpr const char* kFormationNames[] = {"1-3 back, 4-5 middle, 6-7 front", "1-4 front, 5-7 back"};
+// Fight red, guard yellow, avoid combat blue: icons and the "All heroes" buttons.
+constexpr ImU32 kBehaviorColors[] = {IM_COL32(220, 55, 45, 255), IM_COL32(235, 215, 20, 255), IM_COL32(60, 135, 235, 255)};
+constexpr const char* kFormationNames[] = {"1-3 back, 4-5 middle, 6-7 front", "1-4 front, 5-7 back", "Crescent 1-7", "Crescent 1-3 outer, 4-7 inner"};
+constexpr const char* kShapeNames[] = {"Rows", "Crescent"};
+constexpr int kShapeRows = 0, kShapeCrescent = 1;
+constexpr int kMaxCrescentRows = 2;
 // Plain arrays on purpose: nested std::initializer_lists have temporary backing storage and dangle (crash).
 // Rows are 0-terminated, formations are lists of rows.
 constexpr int kRowA0[] = {6, 7, 0}, kRowA1[] = {4, 5, 0}, kRowA2[] = {1, 2, 3, 0};
 constexpr int kRowB0[] = {1, 2, 3, 4, 0}, kRowB1[] = {5, 6, 7, 0};
+constexpr int kRowC0[] = {1, 2, 3, 4, 5, 6, 7, 0};
+constexpr int kRowD0[] = {4, 5, 6, 7, 0}, kRowD1[] = {1, 2, 3, 0};
 constexpr const int* kFormationA[] = {kRowA0, kRowA1, kRowA2, nullptr};
 constexpr const int* kFormationB[] = {kRowB0, kRowB1, nullptr};
-constexpr const int* const* kFormationRows[] = {kFormationA, kFormationB};
+constexpr const int* kFormationC[] = {kRowC0, nullptr};
+constexpr const int* kFormationD[] = {kRowD0, kRowD1, nullptr};
+constexpr const int* const* kFormationRows[] = {kFormationA, kFormationB, kFormationC, kFormationD};
+constexpr int kFormationShapes[] = {kShapeRows, kShapeRows, kShapeCrescent, kShapeCrescent};
+static_assert(std::size(kFormationNames) == std::size(kFormationRows) && std::size(kFormationRows) == std::size(kFormationShapes));
 constexpr const char* kRangeNames[] = {"Adjacent", "Nearby", "Area", "Earshot"};
 constexpr float kRangeUnits[] = {GW::Constants::Range::Adjacent, GW::Constants::Range::Nearby, GW::Constants::Range::Area, GW::Constants::Range::Earshot};
 constexpr float kRangeMargin = 20.0f;
@@ -84,6 +107,7 @@ constexpr float kRangeMargin = 20.0f;
 struct Status {
     uint32_t skill_id;
     bool harmful;  // condition or hex
+    int minions = 0;  // > 0: not an effect but the hero's minion count, drawn as a number on the icon
 };
 
 struct Hero {
@@ -93,6 +117,49 @@ struct Hero {
     const GW::AgentLiving* living = nullptr;
 };
 
+// Henchmen use a fixed build per campaign (the game does not tell us their skill bars), taken
+// from the Guild Wars Wiki. Names are English; the agent's English name selects the entry.
+struct HenchBuild {
+    const char* name;
+    const char* label;
+    int campaign;  // 0 any, 1 Prophecies, 2 Factions, 3 Nightfall, 4 Eye of the North
+    uint16_t skills[10];
+};
+
+#define S(x) static_cast<uint16_t>(GW::Constants::SkillID::x)
+constexpr HenchBuild kHenchBuilds[] = {
+#include "game/HenchmanBuilds.inc"
+};
+#undef S
+
+struct Henchman {
+    uint32_t agent_id = 0;
+    uint32_t profession = 0;
+    uint32_t level = 0;
+    const HenchBuild* build = nullptr;
+};
+
+// Another player in the party. Always listed; "Kick" only where the leader can use it.
+struct PartyPlayer {
+    uint32_t login_number = 0;
+    uint32_t profession = 0;
+    uint32_t level = 0;
+    std::string name;
+    bool kickable = false;
+    bool has_pinned = false;                // the player posted a build in chat
+    std::string pinned_name;
+    std::array<uint32_t, 8> pinned{};
+    std::vector<uint32_t> used;             // skills seen in use, when no build was posted
+};
+
+// A build a player posted in chat as "[Name;code]".
+struct PinnedBuild {
+    std::string player;
+    std::string name;
+    std::array<uint32_t, 8> skills{};
+    int primary = 0;
+};
+
 class HeroBoard final : public sdk::ModuleBase<HeroBoardSettings> {
 public:
     HeroBoard() : ModuleBase("hero_board"), stats_panel_(&settings_.stats) {}
@@ -100,13 +167,29 @@ public:
     void __cdecl Initialize() override
     {
         hero_nicknames::Replace(settings_.nicknames);
+        hero_nicknames::ReplaceSeen(settings_.merc_names);
         seen_version_ = hero_nicknames::Version();
         GW::GameThread::Enqueue([] { hero_nicknames::InstallHook(); });
+        // wparam = {agent id, morale percent 40..110}; sent for every party member whose morale changes.
+        GW::UI::RegisterUIMessageCallback(&morale_entry_, GW::UI::UIMessage::kMoraleChange, [this](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
+            if (!wparam) return;
+            const auto* p = static_cast<const uint32_t*>(wparam);
+            if (p[1] < 40 || p[1] > 110) return;
+            std::lock_guard lock(morale_mutex_);
+            morale_[p[0]] = static_cast<int>(p[1]);
+        }, 0x8000);
+        // A player posting a build link in chat: remember it for the player list.
+        GW::UI::RegisterUIMessageCallback(&chat_entry_, GW::UI::UIMessage::kPlayerChatMessage, [this](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
+            const auto* packet = static_cast<const GW::UI::UIPacket::kPlayerChatMessage*>(wparam);
+            if (packet && packet->message) OnPlayerChat(packet->player_number, packet->message);
+        }, 0x8000);
         stats_panel_.Initialize();
     }
 
     void __cdecl Terminate() override
     {
+        GW::UI::RemoveUIMessageCallback(&chat_entry_);
+        GW::UI::RemoveUIMessageCallback(&morale_entry_);
         hero_nicknames::RemoveHook();
         stats_panel_.Terminate();
     }
@@ -115,10 +198,12 @@ public:
     void __cdecl Update(float) override
     {
         stats_panel_.Update();
+        for (uint32_t id = 28; id <= 35; ++id) build_loader::HeroName(id);  // learns the names of mercenaries in the party
         const uint32_t v = hero_nicknames::Version();
         if (v == seen_version_) return;
         seen_version_ = v;
         settings_.nicknames = hero_nicknames::All();
+        settings_.merc_names = hero_nicknames::AllSeen();
         RequestSave();
     }
 
@@ -153,6 +238,16 @@ public:
         ImGui::SetNextWindowSize(ImVec2(340 * s, 500 * s), ImGuiCond_FirstUseEver);
         ImGui::SetNextWindowSizeConstraints(ImVec2(220 * s, 60 * s), ImVec2(FLT_MAX, FLT_MAX));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6 * s, 4 * s));
+        const auto heroes = CollectHeroes();
+        const auto henchmen = CollectHenchmen();
+        const auto players = CollectPlayers();
+        // Collapse the window when the last hero or henchman leaves, expand it again when one joins
+        // (only on the change, so the user can still toggle it by hand).
+        const bool has_heroes = !heroes.empty() || !henchmen.empty() || !players.empty();
+        if (has_heroes != had_heroes_) {
+            had_heroes_ = has_heroes;
+            ImGui::SetNextWindowCollapsed(!has_heroes, ImGuiCond_Always);
+        }
         const bool open = ImGui::Begin(TR("HeroBoard##gwr"), visible, ImGuiWindowFlags_NoScrollbar);
         ImGui::PopStyleVar();
         if (!open) {
@@ -160,25 +255,31 @@ public:
             return;
         }
 
-        const auto heroes = CollectHeroes();
+        const float add_h = AddBarHeight();
         if (settings_.show_all_bar) DrawAllBar(heroes, s);
         if (settings_.show_formation_bar && !heroes.empty()) DrawFormationBar(heroes, s);
         if (settings_.show_nick_bar && !heroes.empty()) DrawNicknameBar(heroes, s);
         if (show_stats_) {
             if (settings_.show_nick_bar && heroes.empty()) DrawNicknameBar(heroes, s);
-            ImGui::BeginChild("##partystats", ImVec2(0, 0), false);
+            ImGui::BeginChild("##partystats", ImVec2(0, -add_h), false);
             stats_panel_.DrawContent();
             ImGui::EndChild();
+            DrawAddBar(s);
             ImGui::End();
             return;
         }
         if (heroes.empty()) {
-            ui::TextSecondary(TR("No heroes in your party."));
+            const float w = ImGui::GetContentRegionAvail().x;
+            if (henchmen.empty() && players.empty()) ui::TextSecondary(TR("No heroes in your party."));
+            if (!henchmen.empty()) DrawHenchmen(henchmen, w, s, !players.empty());
+            if (!players.empty()) DrawPlayers(players, w, s);
+            DrawAddBar(s);
             ImGui::End();
             return;
         }
 
-        const float avail_h = ImGui::GetContentRegionAvail().y;
+        const float avail_h = ImGui::GetContentRegionAvail().y - add_h - HenchmenHeight(henchmen.size(), s) -
+                              PlayersHeight(players, s);
         const float per_hero = avail_h / static_cast<float>(heroes.size());
         Mode mode = Mode::Compact;
         if (settings_.mode == 1) mode = Mode::Compact;
@@ -195,6 +296,9 @@ public:
             DrawHero(hero, mode, width, s);
             ImGui::PopID();
         }
+        if (!henchmen.empty()) DrawHenchmen(henchmen, width, s, true);
+        if (!players.empty()) DrawPlayers(players, width, s);
+        DrawAddBar(s);
         ImGui::End();
     }
 
@@ -203,6 +307,11 @@ public:
         bool c = false;
         c |= ImGui::Combo(TR("Detail level"), &settings_.mode, i18n::TrArray(kModeNames).data(), 4);
         ui::HelpTooltip(TR("Automatic: shows more the taller the window is."));
+        {
+            const char* sort_names[] = {TR("Class > name"), TR("Name only")};
+            c |= ImGui::Combo(TR("Sort hero list"), &settings_.add_hero_sort, sort_names, 2);
+            ui::HelpTooltip(TR("Order of the \"Add heroes\" dropdown."));
+        }
         c |= ImGui::Checkbox(TR("Behavior bar for all heroes"), &settings_.show_all_bar);
         c |= ImGui::Checkbox(TR("Formation bar"), &settings_.show_formation_bar);
         c |= ImGui::Checkbox(TR("Show skill bars"), &settings_.show_skills);
@@ -216,11 +325,176 @@ protected:
     void OnSettingsLoaded() override
     {
         hero_nicknames::Replace(settings_.nicknames);
+        hero_nicknames::ReplaceSeen(settings_.merc_names);
         seen_version_ = hero_nicknames::Version();
     }
 
 private:
     uint32_t seen_version_ = 0;
+    GW::HookEntry morale_entry_;
+    std::mutex morale_mutex_;
+    GW::HookEntry chat_entry_;
+    std::mutex pinned_mutex_;
+    std::map<uint32_t, PinnedBuild> pinned_;  // by login number
+    std::map<uint32_t, int> morale_;  // agent id -> morale percent (100 = none), from kMoraleChange
+
+    // ---- add to party ----------------------------------------------------------------------
+
+    // Outposts only, while the party has room: pick a hero or a henchman from a dropdown, or type
+    // a player name and press "+" to invite them. Hidden when the party is full or you are not the leader.
+    // Number of rows the add bar shows (0 = hidden).
+    static int AddBarRows()
+    {
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return 0;
+        if (!GW::PartyMgr::GetIsPartyLoaded() || !GW::PartyMgr::GetIsLeader()) return 0;
+        GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+        const GW::AreaInfo* area = GW::Map::GetCurrentMapInfo();
+        const auto* world = GW::GetWorldContext();
+        if (!party || !area || !world) return 0;
+        if (party->GetPartySize() >= area->max_party_size) return 0;
+        return (world->henchmen_agent_ids.valid() && world->henchmen_agent_ids.size()) ? 3 : 2;
+    }
+
+    static float AddBarHeight()
+    {
+        const int rows = AddBarRows();
+        return rows ? rows * (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y) : 0.f;
+    }
+
+    void DrawAddBar(float s)
+    {
+        const int rows = AddBarRows();
+        if (!rows) return;
+        GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+        const auto* world = GW::GetWorldContext();
+        // Pin to the bottom of the window.
+        const float y = ImGui::GetWindowHeight() - ImGui::GetStyle().WindowPadding.y - AddBarHeight();
+        if (y > ImGui::GetCursorPosY()) ImGui::SetCursorPosY(y);
+
+        const float w = ImGui::GetContentRegionAvail().x;
+        ImGui::SetNextItemWidth(w);
+        if (ImGui::BeginCombo("##addhero", TR("Add heroes"))) {
+            if (world->hero_info.valid() && party->heroes.valid()) {
+                struct Entry {
+                    uint32_t id;
+                    size_t prim, sec;
+                    std::string name, label;
+                };
+                std::vector<Entry> entries;
+                for (const auto& h : world->hero_info) {
+                    const auto id = static_cast<uint32_t>(h.hero_id);
+                    bool in_party = false;
+                    for (const auto& m : party->heroes) in_party |= static_cast<uint32_t>(m.hero_id) == id;
+                    if (in_party) continue;
+                    // Mercenaries: show the nickname (or the character name seen earlier) instead of "Mercenary N".
+                    std::string hero_label = NicknameOf(id);
+                    if (hero_label.empty()) hero_label = build_loader::HeroName(id);
+                    const auto prim = static_cast<size_t>(h.primary);
+                    const auto sec = static_cast<size_t>(h.secondary);
+                    std::string prof;
+                    if (prim) prof = std::format("{}{}{} ", gwr::i18n::ProfessionShort(prim), sec ? "/" : "", sec ? gwr::i18n::ProfessionShort(sec) : "");
+                    std::string label = std::format("{}{}{}##h{}", prof, hero_label, LevelSuffix(h.level), id);
+                    entries.push_back({id, prim, sec, std::move(hero_label), std::move(label)});
+                }
+                const bool by_class = settings_.add_hero_sort == 0;
+                std::stable_sort(entries.begin(), entries.end(), [by_class](const Entry& a, const Entry& b) {
+                    if (by_class) {
+                        // Unknown class (mercenaries) last.
+                        const size_t pa = a.prim ? a.prim : 99, pb = b.prim ? b.prim : 99;
+                        if (pa != pb) return pa < pb;
+                        if (a.sec != b.sec) return a.sec < b.sec;
+                    }
+                    return _stricmp(a.name.c_str(), b.name.c_str()) < 0;
+                });
+                for (const auto& e : entries) {
+                    const uint32_t id = e.id;
+                    if (e.prim) ImGui::PushStyleColor(ImGuiCol_Text, party_window::ProfessionColor(static_cast<uint32_t>(e.prim)));
+                    const bool picked = ImGui::Selectable(e.label.c_str());
+                    if (e.prim) ImGui::PopStyleColor();
+                    if (picked && sdk::GameplayAllowed()) {
+                        GW::GameThread::Enqueue([id] { GW::PartyMgr::AddHero(static_cast<GW::Constants::HeroID>(id)); });
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (world->henchmen_agent_ids.valid() && world->henchmen_agent_ids.size()) {
+            ImGui::SetNextItemWidth(w);
+            if (ImGui::BeginCombo("##addhench", TR("Add henchmen"))) {
+                struct HEntry { uint32_t id; size_t prim; std::string cls, base, label; };
+                std::vector<HEntry> hentries;
+                for (const uint32_t id : world->henchmen_agent_ids) {
+                    bool in_party = false;
+                    if (party->henchmen.valid()) {
+                        for (const auto& m : party->henchmen) in_party |= m.agent_id == id;
+                    }
+                    if (in_party) continue;
+                    std::string name = game_text::AgentName(id);
+                    if (name.empty()) name = "...";
+                    // Class = text inside [...] before the first '-' (e.g. "Eve [Sektiererin-Gefolgsfrau]").
+                    std::string cls, base = name;
+                    if (const size_t lb = name.find('['); lb != std::string::npos) {
+                        const size_t rb = name.find(']', lb);
+                        std::string inner = name.substr(lb + 1, rb == std::string::npos ? std::string::npos : rb - lb - 1);
+                        cls = inner.substr(0, inner.find('-'));
+                        base = name.substr(0, lb);
+                        while (!base.empty() && base.back() == ' ') base.pop_back();
+                    }
+                    uint32_t level = 0;
+                    size_t prim = 0, sec = 0;
+                    if (const GW::Agent* a = GW::Agents::GetAgentByID(id)) {
+                        if (const GW::AgentLiving* living = a->GetAsAgentLiving()) {
+                            level = living->level;
+                            prim = static_cast<size_t>(living->primary);
+                            sec = static_cast<size_t>(living->secondary);
+                        }
+                    }
+                    if (prim) name = std::format("{}{}{} {}", gwr::i18n::ProfessionShort(prim), sec ? "/" : "", sec ? gwr::i18n::ProfessionShort(sec) : "", name);
+                    name += LevelSuffix(level);
+                    hentries.push_back({id, prim, std::move(cls), std::move(base), std::move(name)});
+                }
+                std::stable_sort(hentries.begin(), hentries.end(), [](const HEntry& a, const HEntry& b) {
+                    // Profession order first (same as heroes), unknown profession last.
+                    const size_t pa = a.prim ? a.prim : 99, pb = b.prim ? b.prim : 99;
+                    if (pa != pb) return pa < pb;
+                    // Entries without a known class last.
+                    if (a.cls.empty() != b.cls.empty()) return !a.cls.empty();
+                    if (const int c = _stricmp(a.cls.c_str(), b.cls.c_str())) return c < 0;
+                    return _stricmp(a.base.c_str(), b.base.c_str()) < 0;
+                });
+                for (const auto& e : hentries) {
+                    const uint32_t id = e.id;
+                    const size_t prim = e.prim;
+                    if (prim) ImGui::PushStyleColor(ImGuiCol_Text, party_window::ProfessionColor(static_cast<uint32_t>(prim)));
+                    const bool picked = ImGui::Selectable(std::format("{}##hn{}", e.label, id).c_str());
+                    if (prim) ImGui::PopStyleColor();
+                    if (picked && sdk::GameplayAllowed()) {
+                        GW::GameThread::Enqueue([id] { GW::PartyMgr::AddHenchman(id); });
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        const float btn = ImGui::GetFrameHeight();
+        ImGui::SetNextItemWidth(w - btn - ImGui::GetStyle().ItemSpacing.x);
+        const bool enter = ImGui::InputTextWithHint("##invitename", TR("Invite player"), invite_buf_, sizeof(invite_buf_), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        const bool click = ImGui::Button("+##invite", ImVec2(btn, btn));
+        ui::HelpTooltip(TR("Invite this player to your party."));
+        if ((enter || click) && invite_buf_[0] && sdk::GameplayAllowed()) {
+            const std::wstring name = text::Widen(invite_buf_);
+            invite_buf_[0] = 0;
+            GW::GameThread::Enqueue([name] { GW::PartyMgr::InvitePlayer(name.c_str()); });
+        }
+    }
+
+    char invite_buf_[40] = {};
+
+    // " (Lv 12)" for heroes and henchmen below level 20; nothing at 20 or when the level is unknown.
+    static std::string LevelSuffix(uint32_t level)
+    {
+        return (level == 0 || level == 20) ? std::string() : std::format(" (Lv {})", level);
+    }
 
     // ---- formation -------------------------------------------------------------------------
 
@@ -312,9 +586,19 @@ private:
         return custom < settings_.custom_formations.size() ? ParseRows(settings_.custom_formations[custom].rows) : std::vector<std::vector<int>>{};
     }
 
+    int FormationShape(int index) const
+    {
+        const int builtin = static_cast<int>(std::size(kFormationShapes));
+        if (index < 0) index = 0;
+        if (index < builtin) return kFormationShapes[index];
+        const size_t custom = static_cast<size_t>(index - builtin);
+        return custom < settings_.custom_formations.size() && settings_.custom_formations[custom].shape == kShapeCrescent ? kShapeCrescent : kShapeRows;
+    }
+
     int edit_index_ = -1;
     char edit_name_[64] = {};
     char edit_rows_[128] = {};
+    int edit_shape_ = kShapeRows;
     bool open_editor_ = false;
 
     void OpenFormationEditor(int custom_index)
@@ -323,6 +607,7 @@ private:
         const CustomFormation* f = custom_index >= 0 ? &settings_.custom_formations[static_cast<size_t>(custom_index)] : nullptr;
         std::snprintf(edit_name_, sizeof(edit_name_), "%s", f ? f->name.c_str() : "");
         std::snprintf(edit_rows_, sizeof(edit_rows_), "%s", f ? f->rows.c_str() : "6 7 / 4 5 / 1 2 3");
+        edit_shape_ = f && f->shape == kShapeCrescent ? kShapeCrescent : kShapeRows;
         open_editor_ = true;
     }
 
@@ -337,15 +622,23 @@ private:
             ImGui::TextUnformatted(TR("Name:"));
             ImGui::SetNextItemWidth(220 * sdk::Scale());
             ImGui::InputText("##formname", edit_name_, sizeof(edit_name_));
-            ImGui::TextUnformatted(TR("Rows, front to back:"));
+            ImGui::TextUnformatted(TR("Shape:"));
+            ImGui::SetNextItemWidth(220 * sdk::Scale());
+            ImGui::Combo("##formshape", &edit_shape_, i18n::TrArray(kShapeNames).data(), static_cast<int>(std::size(kShapeNames)));
+            ui::HelpTooltip(TR("Rows: straight rows centred on the clicked spot. Crescent: the heroes stand in arcs around the clicked spot, open towards the front; the first row is the small inner arc, a second row forms a larger arc behind it."));
+            const bool crescent = edit_shape_ == kShapeCrescent;
+            ImGui::TextUnformatted(crescent ? TR("Rows, inner to outer (1-2):") : TR("Rows, front to back:"));
             ImGui::SetNextItemWidth(220 * sdk::Scale());
             ImGui::InputText("##formrows", edit_rows_, sizeof(edit_rows_));
-            ui::HelpTooltip(TR("Hero numbers 1-7, a slash starts a new row. Example: 6 7 / 4 5 / 1 2 3 puts heroes 6 and 7 in front and 1, 2 and 3 in the back."));
-            const bool valid = !ParseRows(edit_rows_).empty();
-            if (!valid) ui::TextSecondary(TR("Enter at least one hero number."));
+            if (crescent) ui::HelpTooltip(TR("Hero numbers 1-7, a slash starts the second row. Example: 1 2 3 / 4 5 6 7 puts 1, 2 and 3 in a small inner arc and 4 to 7 in a larger arc behind it."));
+            else ui::HelpTooltip(TR("Hero numbers 1-7, a slash starts a new row. Example: 6 7 / 4 5 / 1 2 3 puts heroes 6 and 7 in front and 1, 2 and 3 in the back."));
+            const size_t row_count = ParseRows(edit_rows_).size();
+            const bool valid = row_count > 0 && (!crescent || row_count <= static_cast<size_t>(kMaxCrescentRows));
+            if (row_count == 0) ui::TextSecondary(TR("Enter at least one hero number."));
+            else if (!valid) ui::TextSecondary(TR("A crescent has at most 2 rows."));
             ImGui::BeginDisabled(!valid);
             if (ImGui::Button(TR("Save##formedit"))) {
-                CustomFormation f{edit_name_[0] ? edit_name_ : edit_rows_, edit_rows_};
+                CustomFormation f{edit_name_[0] ? edit_name_ : edit_rows_, edit_rows_, crescent ? kShapeCrescent : kShapeRows};
                 if (edit_index_ >= 0) settings_.custom_formations[static_cast<size_t>(edit_index_)] = std::move(f);
                 else {
                     settings_.custom_formations.push_back(std::move(f));
@@ -394,6 +687,30 @@ private:
         }
 
         std::vector<Placement> placements;
+        if (FormationShape(settings_.formation) == kShapeCrescent) {
+            // Arcs around (cx, cy), behind it and open towards the front. Neighbours on an arc are d apart.
+            // Up to 4 heroes share a small arc of radius d (60 degrees apart, at most a half circle); more
+            // heroes spread over a half circle with a larger radius. Each further row lies at least d
+            // further out and keeps the spacing d, so it gets wider than the row in front of it.
+            constexpr float kPi = 3.14159265f;
+            float prev_radius = 0.0f;
+            for (const auto& row : rows) {
+                const size_t n = row.size();
+                const float gaps = static_cast<float>(n > 1 ? n - 1 : 1);
+                const float step0 = std::min(kPi / 3.0f, kPi / gaps);
+                float radius = d / (2.0f * std::sin(step0 * 0.5f));
+                if (radius < prev_radius + d) radius = prev_radius + d;
+                const float step = 2.0f * std::asin(std::min(1.0f, d / (2.0f * radius)));
+                const float mid = (static_cast<float>(n) - 1.0f) * 0.5f;
+                for (size_t c = 0; c < n; ++c) {
+                    const float a = (static_cast<float>(c) - mid) * step;
+                    const float back = radius * std::cos(a), side = radius * std::sin(a);
+                    placements.push_back({row[c], GW::GamePos(cx - fx * back + rx * side, cy - fy * back + ry * side, me->pos.zplane)});
+                }
+                prev_radius = radius;
+            }
+            return placements;
+        }
         const float rows_mid = (static_cast<float>(rows.size()) - 1.0f) * 0.5f;
         for (size_t r = 0; r < rows.size(); ++r) {
             const float forward = (rows_mid - static_cast<float>(r)) * d;
@@ -446,6 +763,12 @@ private:
         ImDrawList* d = ImGui::GetForegroundDrawList();
         const float s = sdk::Scale();
         if (on_ground) {
+            if (float px, py; world_renderer::WorldToScreen(cx, cy, me->z, px, py)) {
+                // The centre: for a crescent the heroes stand around it.
+                d->AddCircle(ImVec2(px, py), 5.f * s, IM_COL32(255, 255, 255, 200), 0, 1.5f);
+                d->AddLine(ImVec2(px - 8.f * s, py), ImVec2(px + 8.f * s, py), IM_COL32(255, 255, 255, 200), 1.0f);
+                d->AddLine(ImVec2(px, py - 8.f * s), ImVec2(px, py + 8.f * s), IM_COL32(255, 255, 255, 200), 1.0f);
+            }
             for (const auto& p : ComputePlacements(place_hero_count_, me, cx, cy)) {
                 float sx, sy;
                 if (!world_renderer::WorldToScreen(p.pos.x, p.pos.y, me->z, sx, sy)) continue;
@@ -482,6 +805,11 @@ private:
         ImGui::SameLine();
         // Toggle: shows the group statistics instead of the heroes, and back.
         if (ImGui::Button(show_stats_ ? TR("HeroBoard##toggle") : TR("Group statistics##toggle"))) show_stats_ = !show_stats_;
+        // Leaving the party (and dismissing all heroes) only works in outposts and towns.
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost) {
+            ImGui::SameLine();
+            if (ImGui::Button(TR("Leave party")) && sdk::GameplayAllowed()) GW::GameThread::Enqueue([] { GW::PartyMgr::LeaveParty(); });
+        }
         ImGui::Dummy(ImVec2(0, 2 * s));
     }
 
@@ -510,6 +838,7 @@ private:
 
     char edit_buf_[64] = {};
     bool show_stats_ = false;
+    bool had_heroes_ = true;
     PartyStatistics stats_panel_;
 
     // Per hero block heights in unscaled pixels: header, bars, skills, spacing.
@@ -582,6 +911,256 @@ private:
             out.push_back(hero);
         }
         return out;
+    }
+
+    // ---- henchmen -----------------------------------------------------------------------------
+
+    // Lower case letters and digits only, cut at "[" or "(" ("Devona [henchman]" -> "devona").
+    static std::string NameKey(std::string s)
+    {
+        if (const auto cut = s.find_first_of("[("); cut != std::string::npos) s.resize(cut);
+        std::string out;
+        for (const char c : s) {
+            if (std::isalnum(static_cast<unsigned char>(c))) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return out;
+    }
+
+    // The build of the current campaign; else the one that applies everywhere; else the last one listed.
+    static const HenchBuild* FindBuild(const std::string& english_name)
+    {
+        const std::string key = NameKey(english_name);
+        if (key.empty()) return nullptr;
+        const GW::AreaInfo* area = GW::Map::GetCurrentMapInfo();
+        const int campaign = area ? static_cast<int>(area->campaign) : 0;
+        const HenchBuild *exact = nullptr, *any = nullptr, *last = nullptr;
+        for (const auto& b : kHenchBuilds) {
+            if (NameKey(b.name) != key) continue;
+            last = &b;
+            if (b.campaign == 0) any = &b;
+            if (b.campaign == campaign) exact = &b;
+        }
+        return exact ? exact : (any ? any : last);
+    }
+
+    static std::vector<Henchman> CollectHenchmen()
+    {
+        std::vector<Henchman> out;
+        const GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+        if (!party || !party->henchmen.valid()) return out;
+        for (const auto& h : party->henchmen) {
+            Henchman hench;
+            hench.agent_id = h.agent_id;
+            hench.profession = static_cast<uint32_t>(h.profession);
+            hench.level = h.level;
+            hench.build = FindBuild(game_text::AgentName(h.agent_id, game_text::kEnglish));
+            out.push_back(hench);
+        }
+        return out;
+    }
+
+    static float HenchmenHeight(size_t count, float s)
+    {
+        return count ? (22.0f + static_cast<float>(count) * (18 + 28 + 8) * s) : 0.0f;
+    }
+
+    // One block per henchman: class, level and name, then the skills of their build.
+    void DrawHenchmen(const std::vector<Henchman>& list, float width, float s, bool heading)
+    {
+        if (heading) {
+            ImGui::Spacing();
+            ui::TextSecondary(TR("Henchmen"));
+        }
+        auto* d = ImGui::GetWindowDrawList();
+        const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+        for (const auto& h : list) {
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            // Outposts and towns: "Kick" at the right end of the name line, like the heroes have.
+            float kick_w = 0;
+            if (outpost) {
+                ImGui::PushID(static_cast<int>(h.agent_id));
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6 * s, 0));
+                const char* label = TR("Kick##henchman");
+                kick_w = ImGui::CalcTextSize(label, nullptr, true).x + 12 * s;
+                ImGui::SetCursorScreenPos(ImVec2(origin.x + width - kick_w, origin.y));
+                if (ImGui::Button(label, ImVec2(kick_w, 16 * s)) && sdk::GameplayAllowed()) {
+                    const uint32_t id = h.agent_id;
+                    GW::GameThread::Enqueue([id] { GW::PartyMgr::KickHenchman(id); });
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Remove this henchman from the party."));
+                ImGui::PopStyleVar();
+                ImGui::PopID();
+                kick_w += 4 * s;
+            }
+            std::string name = game_text::AgentName(h.agent_id);
+            if (name.empty()) name = "...";
+            const auto p = std::min<size_t>(static_cast<size_t>(h.profession), 10);
+            const std::string head = std::format("{}{} {}", gwr::i18n::ProfessionShort(p), h.level, name);
+            Text(d, origin, 14 * s, party_window::ProfessionColor(h.profession), head, true);
+            float y = origin.y + 18 * s;
+            float size = 28 * s;
+            if (h.build) {
+                size_t n = 0;
+                while (n < std::size(h.build->skills) && h.build->skills[n]) ++n;
+                const float gap = 2 * s;
+                size = std::min(28 * s, (width - 7 * gap) / static_cast<float>(std::max<size_t>(8, n)));
+                for (size_t i = 0; i < n; ++i) {
+                    const ImVec2 a(origin.x + static_cast<float>(i) * (size + gap), y), b(a.x + size, a.y + size);
+                    skill_icons::Draw(d, h.build->skills[i], a, b);
+                    d->AddRect(a, b, IM_COL32(0, 0, 0, 255));
+                    if (ImGui::IsMouseHoveringRect(a, b)) {
+                        ImGui::SetTooltip("%s", game_text::SkillName(h.build->skills[i]).c_str());
+                    }
+                }
+                if (*h.build->label && ImGui::IsMouseHoveringRect(origin, ImVec2(origin.x + width - kick_w, origin.y + 18 * s))) {
+                    ImGui::SetTooltip("%s", h.build->label);
+                }
+            }
+            else {
+                Text(d, ImVec2(origin.x, y), 12 * s, IM_COL32(150, 150, 150, 255), TR("Build unknown"));
+                size = 14 * s;
+            }
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::Dummy(ImVec2(width, 18 * s + size + 5 * s));
+            const float line_y = origin.y + 18 * s + size + 3 * s;
+            d->AddLine(ImVec2(origin.x, line_y), ImVec2(origin.x + width, line_y), IM_COL32(255, 255, 255, 30));
+        }
+    }
+
+    // Looks for "[Name;code]" in a chat message and remembers a valid build for that player.
+    void OnPlayerChat(uint32_t player_number, const wchar_t* message)
+    {
+        const std::string text = gwr::text::Narrow(message);
+        const size_t open = text.find('[');
+        const size_t close = open == std::string::npos ? open : text.find(']', open);
+        if (close == std::string::npos) return;
+        std::string name, code;
+        if (!build_loader::ParseChatBuild(text.substr(open, close - open + 1), &name, &code)) return;
+        const auto t = build_library::ParseTemplate(code);
+        if (!t) return;
+        PinnedBuild b;
+        if (const wchar_t* pn = GW::PlayerMgr::GetPlayerName(player_number); pn && *pn) b.player = gwr::text::Narrow(pn);
+        b.name = name;
+        b.skills = t->skills;
+        b.primary = t->primary;
+        std::lock_guard lock(pinned_mutex_);
+        pinned_[player_number] = std::move(b);
+    }
+
+    // The other players of the party, in every map. "Kick" works only in an outpost while you lead.
+    std::vector<PartyPlayer> CollectPlayers()
+    {
+        std::vector<PartyPlayer> out;
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) return out;
+        const GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+        if (!party || !party->players.valid()) return out;
+        const bool kickable = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost && GW::PartyMgr::GetIsLeader();
+        const uint32_t me = GW::PlayerMgr::GetPlayerNumber();
+        std::lock_guard lock(pinned_mutex_);
+        for (const auto& p : party->players) {
+            if (p.login_number == me) continue;
+            PartyPlayer player;
+            player.login_number = p.login_number;
+            player.kickable = kickable;
+            if (const wchar_t* name = GW::PlayerMgr::GetPlayerName(p.login_number); name && *name) {
+                player.name = gwr::text::Narrow(name);
+            }
+            if (const GW::Agent* a = GW::Agents::GetPlayerByID(p.login_number)) {
+                if (const GW::AgentLiving* living = a->GetAsAgentLiving()) {
+                    player.profession = static_cast<uint32_t>(living->primary);
+                    player.level = living->level;
+                }
+                player.used = stats_panel_.UsedSkills(a->agent_id);
+            }
+            // A posted build only counts while the same player still holds that slot.
+            if (const auto it = pinned_.find(p.login_number); it != pinned_.end()) {
+                if (it->second.player == player.name) {
+                    player.has_pinned = true;
+                    player.pinned = it->second.skills;
+                    player.pinned_name = it->second.name;
+                    if (!player.profession) player.profession = static_cast<uint32_t>(it->second.primary);
+                }
+                else {
+                    pinned_.erase(it);
+                }
+            }
+            out.push_back(std::move(player));
+        }
+        return out;
+    }
+
+    static bool PlayerHasSkills(const PartyPlayer& p) { return p.has_pinned || !p.used.empty(); }
+
+    static float PlayersHeight(const std::vector<PartyPlayer>& list, float s)
+    {
+        if (list.empty()) return 0.0f;
+        float h = 22.0f;
+        for (const auto& p : list) h += (18 + 5 + (PlayerHasSkills(p) ? 24 + 3 : 0)) * s;
+        return h;
+    }
+
+    // One block per player: class, level and name ("Kick" at the right end where possible), then the
+    // build they posted in chat, or else the skills seen in use so far.
+    void DrawPlayers(const std::vector<PartyPlayer>& list, float width, float s)
+    {
+        ImGui::Spacing();
+        ui::TextSecondary(TR("Players"));
+        auto* d = ImGui::GetWindowDrawList();
+        for (const auto& p : list) {
+            const ImVec2 origin = ImGui::GetCursorScreenPos();
+            ImGui::PushID(static_cast<int>(p.login_number));
+            float kick_w = 0;
+            if (p.kickable) {
+                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6 * s, 0));
+                const char* label = TR("Kick##player");
+                kick_w = ImGui::CalcTextSize(label, nullptr, true).x + 12 * s;
+                ImGui::SetCursorScreenPos(ImVec2(origin.x + width - kick_w, origin.y));
+                if (ImGui::Button(label, ImVec2(kick_w, 16 * s)) && sdk::GameplayAllowed()) {
+                    const uint32_t id = p.login_number;
+                    GW::GameThread::Enqueue([id] { GW::PartyMgr::KickPlayer(id); });
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Remove this player from the party."));
+                ImGui::PopStyleVar();
+            }
+            ImGui::PopID();
+
+            const std::string name = p.name.empty() ? std::string("...") : p.name;
+            std::string head = name;
+            if (p.profession) {
+                const auto prof = std::min<size_t>(static_cast<size_t>(p.profession), 10);
+                head = std::format("{}{} {}", gwr::i18n::ProfessionShort(prof), p.level, name);
+            }
+            const ImU32 color = p.profession ? party_window::ProfessionColor(p.profession) : IM_COL32(230, 230, 230, 255);
+            ImGui::PushClipRect(origin, ImVec2(origin.x + width - kick_w - 4 * s, origin.y + 18 * s), true);
+            Text(d, origin, 14 * s, color, head, true);
+            ImGui::PopClipRect();
+
+            float extra = 0;
+            if (PlayerHasSkills(p)) {
+                const std::vector<uint32_t> skills = p.has_pinned ? std::vector<uint32_t>(p.pinned.begin(), p.pinned.end()) : p.used;
+                const float gap = 2 * s;
+                const float size = std::min(24 * s, (width - 7 * gap) / 8.0f);
+                const float y = origin.y + 18 * s;
+                for (size_t i = 0; i < skills.size(); ++i) {
+                    if (!skills[i]) continue;
+                    const ImVec2 a(origin.x + static_cast<float>(i) * (size + gap), y), b(a.x + size, a.y + size);
+                    skill_icons::Draw(d, skills[i], a, b);
+                    d->AddRect(a, b, p.has_pinned ? IM_COL32(0, 0, 0, 255) : IM_COL32(120, 120, 120, 255));
+                    if (ImGui::IsMouseHoveringRect(a, b)) {
+                        const std::string sn = game_text::SkillName(skills[i]);
+                        ImGui::SetTooltip("%s", p.has_pinned ? sn.c_str() : std::format("{} ({})", sn, TR("seen in use")).c_str());
+                    }
+                }
+                if (p.has_pinned && !p.pinned_name.empty() && ImGui::IsMouseHoveringRect(origin, ImVec2(origin.x + width - kick_w, origin.y + 18 * s))) {
+                    ImGui::SetTooltip("%s", p.pinned_name.c_str());
+                }
+                extra = (size + 3 * s);
+            }
+            ImGui::SetCursorScreenPos(origin);
+            ImGui::Dummy(ImVec2(width, 18 * s + extra + 5 * s));
+            const float line_y = origin.y + 18 * s + extra + 3 * s;
+            d->AddLine(ImVec2(origin.x, line_y), ImVec2(origin.x + width, line_y), IM_COL32(255, 255, 255, 30));
+        }
     }
 
     static int BehaviorOf(uint32_t agent_id)
@@ -777,24 +1356,65 @@ private:
         d->AddRect(a, b, hover ? IM_COL32(255, 255, 255, 255) : (active ? IM_COL32(200, 200, 200, 255) : IM_COL32(90, 90, 90, 255)), size * 0.12f);
         const float u = size / 10.0f;
         auto P = [&](float x, float y) { return ImVec2(pos.x + x * u, pos.y + y * u); };
-        const ImU32 white = IM_COL32(235, 235, 235, 255);
+        const ImU32 col = kBehaviorColors[std::clamp(behavior, 0, 2)];
         if (behavior == 0) {
-            d->AddTriangleFilled(P(6, 1.5f), P(2.5f, 5.5f), P(5, 5.5f), white);
-            d->AddTriangleFilled(P(5, 4.5f), P(7.5f, 4.5f), P(4, 8.5f), white);
-            d->AddTriangleFilled(P(4.6f, 4.5f), P(7.5f, 4.5f), P(5.3f, 5.8f), white);
+            d->AddTriangleFilled(P(6, 1.5f), P(2.5f, 5.5f), P(5, 5.5f), col);
+            d->AddTriangleFilled(P(5, 4.5f), P(7.5f, 4.5f), P(4, 8.5f), col);
+            d->AddTriangleFilled(P(4.6f, 4.5f), P(7.5f, 4.5f), P(5.3f, 5.8f), col);
         }
         else if (behavior == 1) {
-            const ImU32 yellow = IM_COL32(235, 215, 20, 255);
-            d->AddTriangleFilled(P(2, 2), P(8, 2), P(5, 8.6f), yellow);
-            d->AddRectFilled(P(2, 2), P(8, 5), yellow);
+            d->AddTriangleFilled(P(2, 2), P(8, 2), P(5, 8.6f), col);
+            d->AddRectFilled(P(2, 2), P(8, 5), col);
             d->AddRect(P(2, 2), P(8, 5), IM_COL32(0, 0, 0, 120));
         }
         else {
-            d->AddLine(P(2.5f, 2.5f), P(7.5f, 7.5f), white, std::max(1.5f, u * 1.3f));
-            d->AddLine(P(7.5f, 2.5f), P(2.5f, 7.5f), white, std::max(1.5f, u * 1.3f));
+            d->AddLine(P(2.5f, 2.5f), P(7.5f, 7.5f), col, std::max(1.5f, u * 1.3f));
+            d->AddLine(P(7.5f, 2.5f), P(2.5f, 7.5f), col, std::max(1.5f, u * 1.3f));
         }
         if (hover) ImGui::SetTooltip("%s", TR(kBehaviorNames[behavior]));
         return pressed;
+    }
+
+    // Morale in percent of max health/energy: 100 = none, 101..110 boost, 40..99 death penalty.
+    // The last kMoraleChange for the agent, else the game's party morale table. Outposts reset morale.
+    int MoraleOf(uint32_t agent_id)
+    {
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Explorable) {
+            std::lock_guard lock(morale_mutex_);
+            morale_.clear();
+            return 100;
+        }
+        {
+            std::lock_guard lock(morale_mutex_);
+            if (const auto it = morale_.find(agent_id); it != morale_.end()) return it->second;
+        }
+        const auto* w = GW::GetWorldContext();
+        if (!w || !w->party_morale_related.valid()) return 100;
+        for (const auto& link : w->party_morale_related) {
+            const auto* info = link.party_member_info;
+            if (info && info->agent_id == agent_id && info->morale >= 40 && info->morale <= 110) return static_cast<int>(info->morale);
+        }
+        return 100;
+    }
+
+    // "+4%" green / "-15%" wine red, centred over [x0, x1] with its bottom at `bottom`.
+    // The closer to the limit (+10 / -60), the more intense the colour.
+    static void DrawMorale(ImDrawList* d, int morale, float x0, float x1, float bottom, float fs)
+    {
+        const int delta = morale - 100;
+        if (delta == 0) return;
+        const bool boost = delta > 0;
+        const float t = std::clamp(static_cast<float>(std::abs(delta)) / (boost ? 10.0f : 60.0f), 0.0f, 1.0f);
+        const float k = 0.15f + 0.85f * t;
+        auto mix = [k](int pale, int full) { return static_cast<int>(static_cast<float>(pale) + (static_cast<float>(full - pale)) * k); };
+        const ImU32 col = boost ? IM_COL32(mix(165, 30), mix(195, 240), mix(165, 60), 255)
+                                : IM_COL32(mix(180, 175), mix(140, 15), mix(150, 55), 255);
+        const std::string text = std::format("{:+}%", delta);
+        const ImVec2 ts = TextSize(fs, text.c_str());
+        const ImVec2 pos((x0 + x1 - ts.x) * 0.5f, bottom - ts.y);
+        Text(d, pos, fs, col, text, true);
+        if (ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + ts.x, pos.y + ts.y)))
+            ImGui::SetTooltip("%s", boost ? TRF("Morale boost: {}% (max. +10%)", delta).c_str() : TRF("Death penalty: {}% (max. -60%)", delta).c_str());
     }
 
     void DrawAllBar(const std::vector<Hero>& heroes, float s)
@@ -803,17 +1423,38 @@ private:
         ImGui::TextUnformatted(TR("All heroes:"));
         for (int b = 0; b < 3; ++b) {
             ImGui::SameLine();
+            const ImVec4 c = ImGui::ColorConvertU32ToFloat4(kBehaviorColors[b]);
+            auto shade = [&](float f) { return ImVec4(c.x * f, c.y * f, c.z * f, 1.0f); };
+            ImGui::PushStyleColor(ImGuiCol_Button, shade(0.65f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, shade(0.85f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, shade(1.0f));
+            // Dark text on yellow, white on red and blue.
+            ImGui::PushStyleColor(ImGuiCol_Text, b == 1 ? ImVec4(0.08f, 0.08f, 0.08f, 1.0f) : ImVec4(1, 1, 1, 1));
             if (ImGui::Button(std::format("{}##all{}", TR(kBehaviorNames[b]), b).c_str())) {
                 for (const auto& h : heroes) SetBehavior(h.agent_id, b);
             }
+            ImGui::PopStyleColor(4);
         }
         ImGui::Dummy(ImVec2(0, 2 * s));
     }
 
     // ---- status ----------------------------------------------------------------------------
 
+    // Minions the agent controls, from the game's own list (WorldContext controlled_minion_count).
+    static int MinionCount(uint32_t agent_id)
+    {
+        const auto* world = GW::GetWorldContext();
+        if (!world || !world->controlled_minion_count.valid()) return 0;
+        for (const auto& m : world->controlled_minion_count) {
+            if (m.agent_id == agent_id) return static_cast<int>(m.minion_count);
+        }
+        return 0;
+    }
+
     static void CollectStatus(uint32_t agent_id, std::vector<Status>& harmful, std::vector<Status>& buffs)
     {
+        // Summoned minions come first among the buffs: Animate Bone Minions icon with the count on it.
+        if (const int n = MinionCount(agent_id); n > 0) buffs.push_back({static_cast<uint32_t>(GW::Constants::SkillID::Animate_Bone_Minions), false, n});
         const auto* effects = GW::Effects::GetAgentEffects(agent_id);
         if (!effects || !effects->valid()) return;
         for (const auto& e : *effects) {
@@ -895,11 +1536,37 @@ private:
         const ImVec2 b(a.x + icon, a.y + icon);
         d->AddRectFilled(a, b, IM_COL32(0, 0, 0, 200));
         skill_icons::Draw(d, st.skill_id, ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, b.y - 1));
+        if (st.minions > 0) {
+            // Count in the lower right corner on a dark plate, readable on any icon size.
+            const std::string n = std::to_string(st.minions);
+            const float fs = std::max(9.0f, icon * 0.55f);
+            const ImVec2 ts = TextSize(fs, n.c_str());
+            const ImVec2 p(b.x - ts.x - 2.0f, b.y - ts.y - 1.0f);
+            d->AddRectFilled(ImVec2(p.x - 1.0f, p.y), ImVec2(b.x - 1.0f, b.y - 1.0f), IM_COL32(0, 0, 0, 170));
+            Text(d, p, fs, IM_COL32(255, 255, 255, 255), n, true);
+            d->AddRect(a, b, IM_COL32(150, 90, 200, 255));
+            if (ImGui::IsMouseHoveringRect(a, b)) ImGui::SetTooltip("%s", TRF("Minions: {}", st.minions).c_str());
+            return;
+        }
         d->AddRect(a, b, st.harmful ? IM_COL32(200, 120, 255, 255) : IM_COL32(120, 200, 255, 255));
         if (ImGui::IsMouseHoveringRect(a, b)) ImGui::SetTooltip("%s", game_text::SkillName(st.skill_id).c_str());
     }
 
     // ---- hero ------------------------------------------------------------------------------
+
+    static bool HeroInfoClasses(uint32_t hero_id, size_t& prim, size_t& sec, uint32_t& level)
+    {
+        const auto* world = GW::GetWorldContext();
+        if (!world || !world->hero_info.valid()) return false;
+        for (const auto& i : world->hero_info) {
+            if (static_cast<uint32_t>(i.hero_id) != hero_id) continue;
+            prim = static_cast<size_t>(i.primary);
+            sec = static_cast<size_t>(i.secondary);
+            level = i.level;
+            return true;
+        }
+        return false;
+    }
 
     void HeroParts(const Hero& h, std::string& prof, std::string& name) const
     {
@@ -907,6 +1574,14 @@ private:
         if (name.empty()) name = game_text::AgentName(h.agent_id);
         if (name.empty()) name = build_loader::HeroName(h.hero_id);
         prof.clear();
+        if (!h.living) {
+            // Outposts: no agent, take the classes from the world's hero info.
+            size_t p = 0, sc = 0;
+            uint32_t lvl = 0;
+            if (HeroInfoClasses(h.hero_id, p, sc, lvl) && p) {
+                prof = std::format("{}{}{}{} ", gwr::i18n::ProfessionShort(p), sc ? "/" : "", gwr::i18n::ProfessionShort(sc), lvl);
+            }
+        }
         if (h.living) {
             const auto p = std::min<size_t>(static_cast<size_t>(h.living->primary), 10);
             const auto sc = std::min<size_t>(static_cast<size_t>(h.living->secondary), 10);
@@ -976,12 +1651,18 @@ private:
         const bool alive = hero.living != nullptr;
         bool edit_clicked = false;
         const bool dead = alive && hero.living->GetIsDead();
+        const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
         const Vitals v = alive ? ReadVitals(*hero.living) : ReadVitalsNoAgent(hero.agent_id);
         const ImU32 hp_col = IM_COL32(190, 25, 25, 255), en_col = IM_COL32(40, 100, 210, 255);
         const int beh = BehaviorOf(hero.agent_id);
         std::vector<Status> harmful, buffs;
         if (alive) CollectStatus(hero.agent_id, harmful, buffs);
-        const ImU32 name_col = alive ? party_window::ProfessionColor(static_cast<uint32_t>(hero.living->primary)) : IM_COL32(150, 150, 150, 255);
+        size_t info_prim = 0, info_sec = 0;
+        uint32_t info_lvl = 0;
+        if (!alive) HeroInfoClasses(hero.hero_id, info_prim, info_sec, info_lvl);
+        const ImU32 name_col = alive ? party_window::ProfessionColor(static_cast<uint32_t>(hero.living->primary))
+                               : info_prim ? party_window::ProfessionColor(static_cast<uint32_t>(info_prim))
+                                           : IM_COL32(150, 150, 150, 255);
         std::vector<Status> all = harmful;
         all.insert(all.end(), buffs.begin(), buffs.end());
         const bool max = mode == Mode::Max;
@@ -1036,7 +1717,8 @@ private:
                 x += btn + 2 * s;
             }
             x += 3 * s;
-            IconGrid(d, ImVec2(x, origin.y + (region_h - (static_cast<float>(rows) * (icon_sz + 2.0f) - 2.0f)) * 0.5f + 1 * s), origin.x + width - x, icon_sz, rows, all);
+            if (outpost) OutpostButtons(hero, ImVec2(x, by), origin.x + width - x, btn, s);
+            else IconGrid(d, ImVec2(x, origin.y + (region_h - (static_cast<float>(rows) * (icon_sz + 2.0f) - 2.0f)) * 0.5f + 1 * s), origin.x + width - x, icon_sz, rows, all);
         }
         else if (mode == Mode::Medium) {
             // 2 rows x 2 columns: name | buffs, health+energy | debuffs.
@@ -1052,8 +1734,11 @@ private:
             Bar(d, ImVec2(origin.x + hp_w, by2), ImVec2(origin.x + lw, by2 + bar_h), v.en_frac, en_col, Number(v.en, v.en_frac), dead, v.en_pips);
             float x = origin.x + lw + 6 * s;
             const float by = origin.y + (2 * row_h - btn_sz) * 0.5f;
+            // Outside outposts the buttons sit in the bar row, the morale above them in the name row.
+            const float bby = outpost ? by : origin.y + row_h + (row_h - btn_sz) * 0.5f;
+            if (!outpost) DrawMorale(d, MoraleOf(hero.agent_id), x, x + 3 * btn_sz + 4 * s, origin.y + (row_h + 12 * s) * 0.5f, 12 * s);
             for (int b = 0; b < 3; ++b) {
-                if (BehaviorButton(std::format("##b{}", b).c_str(), b, beh == b, ImVec2(x, by), btn_sz)) SetBehavior(hero.agent_id, b);
+                if (BehaviorButton(std::format("##b{}", b).c_str(), b, beh == b, ImVec2(x, bby), btn_sz)) SetBehavior(hero.agent_id, b);
                 x += btn_sz + 2 * s;
             }
             x += 4 * s;
@@ -1061,8 +1746,11 @@ private:
             int r1 = 1, r2 = 1;
             const float isz = std::min(FitIcons(status_w, row_h - 2 * s, buffs.size(), row_h - 2 * s, 10 * s, 1, r1),
                                        FitIcons(status_w, row_h - 2 * s, harmful.size(), row_h - 2 * s, 10 * s, 1, r2));
-            IconGrid(d, ImVec2(x, origin.y + 1 * s), status_w, isz, 1, buffs);
-            IconGrid(d, ImVec2(x, origin.y + row_h + 1 * s), status_w, isz, 1, harmful);
+            if (outpost) OutpostButtons(hero, ImVec2(x, by), status_w, btn_sz, s);
+            else {
+                IconGrid(d, ImVec2(x, origin.y + 1 * s), status_w, isz, 1, buffs);
+                IconGrid(d, ImVec2(x, origin.y + row_h + 1 * s), status_w, isz, 1, harmful);
+            }
             if (settings_.show_skills) DrawSkills(hero, ImVec2(origin.x, origin.y + 2 * row_h + 3 * s), width, s);
         }
         else {
@@ -1078,14 +1766,18 @@ private:
             const float btn = btn_sz;
             float x = origin.x + bw + 6 * s;
             const float by = body_y + (bars_h - btn) * 0.5f;
+            if (!outpost) DrawMorale(d, MoraleOf(hero.agent_id), x, x + 3 * btn + 4 * s, by - 1 * s, (max ? 13 : 12) * s);
             for (int b = 0; b < 3; ++b) {
                 if (BehaviorButton(std::format("##b{}", b).c_str(), b, beh == b, ImVec2(x, by), btn)) SetBehavior(hero.agent_id, b);
                 x += btn + 2 * s;
             }
             x += 4 * s;
             const float status_w = origin.x + width - x;
-            IconGrid(d, ImVec2(x, origin.y), status_w, buff_sz, buff_rows, buffs);
-            IconGrid(d, ImVec2(x, origin.y + 2.0f * (quarter + 2.0f)), status_w, harm_sz, harm_rows, harmful);
+            if (outpost) OutpostButtons(hero, ImVec2(x, by), status_w, btn, s);
+            else {
+                IconGrid(d, ImVec2(x, origin.y), status_w, buff_sz, buff_rows, buffs);
+                IconGrid(d, ImVec2(x, origin.y + 2.0f * (quarter + 2.0f)), status_w, harm_sz, harm_rows, harmful);
+            }
             const float body_h = bars_h;
             if (settings_.show_skills) DrawSkills(hero, ImVec2(origin.x, body_y + body_h + 3 * s), width, s);
         }
@@ -1099,6 +1791,75 @@ private:
         }
         const float line_y = origin.y + height - 3 * s;
         d->AddLine(ImVec2(origin.x, line_y), ImVec2(origin.x + width, line_y), IM_COL32(255, 255, 255, 30));
+    }
+
+    // Outposts and towns: the status area holds "Post build" and "Kick" buttons instead of the status icons.
+    static void OutpostButtons(const Hero& hero, ImVec2 pos, float avail_w, float h, float s)
+    {
+        if (avail_w < 24 * s) return;
+        ImGui::PushClipRect(pos, ImVec2(pos.x + avail_w, pos.y + h), true);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6 * s, 0));
+        ImGui::SetCursorScreenPos(pos);
+        if (ImGui::Button(TR("Post build##hero"), ImVec2(0, h)) && sdk::GameplayAllowed()) PostBuild(hero);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Post this hero's build in party chat."));
+        // "Kick" sits at the right edge of the row, in line with the henchmen's kick buttons.
+        const char* kick = TR("Kick##hero");
+        const float kick_w = ImGui::CalcTextSize(kick, nullptr, true).x + 12 * s;
+        const float kick_x = std::max(ImGui::GetItemRectMax().x + 4 * s, pos.x + avail_w - kick_w);
+        ImGui::SetCursorScreenPos(ImVec2(kick_x, pos.y));
+        if (ImGui::Button(kick, ImVec2(kick_w, h)) && sdk::GameplayAllowed()) {
+            const auto id = static_cast<GW::Constants::HeroID>(hero.hero_id);
+            GW::GameThread::Enqueue([id] { GW::PartyMgr::KickHero(id); });
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Remove this hero from the party."));
+        ImGui::PopStyleVar();
+        ImGui::PopClipRect();
+    }
+
+    // Template code of the hero's current skill bar and attributes; empty when it cannot be read.
+    static std::string HeroBuildCode(const Hero& hero)
+    {
+        const GW::Skillbar* bar = GW::SkillbarMgr::GetSkillbar(hero.agent_id);
+        const auto* world = GW::GetWorldContext();
+        if (!bar || !world) return {};
+        randomize::Build b;
+        // In an outpost heroes are no agents in the world: professions come from the party's profession list.
+        if (hero.living) {
+            b.primary = static_cast<int>(hero.living->primary);
+            b.secondary = static_cast<int>(hero.living->secondary);
+        }
+        else if (world->party_profession_states.valid()) {
+            for (const auto& p : world->party_profession_states) {
+                if (p.agent_id != hero.agent_id) continue;
+                b.primary = static_cast<int>(p.primary);
+                b.secondary = static_cast<int>(p.secondary);
+                break;
+            }
+        }
+        if (b.primary == 0) return {};
+        if (world->attributes.valid()) {
+            for (const auto& party : world->attributes) {
+                if (party.agent_id != hero.agent_id) continue;
+                const int n = std::min(45, static_cast<int>(std::size(party.attribute)));  // 45+ are title tracks, refused in a template
+                for (int i = 0; i < n; ++i) {
+                    if (party.attribute[i].level_base > 0) b.attributes.push_back({i, static_cast<int>(party.attribute[i].level_base)});
+                }
+                break;
+            }
+        }
+        for (size_t i = 0; i < 8; ++i) b.skills[i] = static_cast<uint32_t>(bar->skills[i].skill_id);
+        return randomize::TemplateCode(b);
+    }
+
+    // Posts "[Hero name;code]" in party chat, which the game shows as a loadable template link.
+    static void PostBuild(const Hero& hero)
+    {
+        const std::string code = HeroBuildCode(hero);
+        if (code.empty()) {
+            sdk::Toast(sdk::LogLevel::Warn, TR("Could not read the hero's build."));
+            return;
+        }
+        game_util::QueueChat('#', text::Widen(std::format("[{};{}]", build_loader::HeroName(hero.hero_id), code)));
     }
 
     // Small pencil button behind the hero's name.

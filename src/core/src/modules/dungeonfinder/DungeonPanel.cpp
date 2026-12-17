@@ -19,12 +19,16 @@
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
+#include <GWCA/Context/PartyContext.h>
+#include <GWCA/GameEntities/Party.h>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
+#include <cwctype>
 #include <chrono>
 #include <ctime>
 #include <deque>
@@ -34,6 +38,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 #include <gwr/I18n.h>
 
 namespace gwr::dungeonfinder {
@@ -72,6 +77,47 @@ constexpr auto kTravelRetry = std::chrono::seconds(8);    // "district full" and
 constexpr auto kSettle = std::chrono::milliseconds(1500);  // after arriving, before posting
 constexpr auto kChatGap = std::chrono::milliseconds(1000); // keeps the game's spam filter quiet
 constexpr auto kTargetRefresh = std::chrono::seconds(5);
+constexpr auto kSearchRefresh = std::chrono::milliseconds(1000);
+
+// One entry of the game's party search list, copied on the game thread.
+struct PartyAd {
+    uint32_t id = 0;
+    uint32_t type = 0;
+    bool hard_mode = false;
+    uint32_t district = 0;
+    uint32_t language = 0;
+    uint32_t size = 0;
+    uint32_t heroes = 0;
+    uint32_t level = 0;
+    uint32_t primary = 0;
+    uint32_t secondary = 0;
+    std::string leader;
+    std::string message;
+    bool mine = false;
+};
+
+constexpr std::array<const char*, 5> kSearchTypes = {"Hunting", "Mission", "Quest", "Trade", "Guild"};
+
+const char* LanguageName(uint32_t language)
+{
+    switch (language) {
+    case 0: return "EN";
+    case 2: return "FR";
+    case 3: return "DE";
+    case 4: return "IT";
+    case 5: return "ES";
+    case 9: return "PL";
+    case 10: return "RU";
+    default: return "?";
+    }
+}
+
+bool ContainsNoCase(const std::string& hay, const std::string& needle)
+{
+    if (needle.empty()) return true;
+    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
+                       [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }) != hay.end();
+}
 
 enum class Zaishen { Mission, Bounty, Vanquish };
 constexpr std::array<std::pair<Zaishen, const char*>, 3> kZaishenKinds = {{
@@ -125,6 +171,8 @@ public:
         std::scoped_lock lock(mutex_);
         trip_.reset();
         chat_.clear();
+        ads_.clear();
+        pending_.clear();
     }
 
     // ------------------------------------------------------------------ game thread
@@ -135,6 +183,7 @@ public:
         const auto now = Clock::now();
         const auto type = GW::Map::GetInstanceType();
         SendNextChat(now, type);
+        RefreshPartySearch(now, type);
         if (!trip_) return;
         auto& t = *trip_;
         if (now > t.deadline) {
@@ -173,6 +222,7 @@ public:
         settings_.district = std::clamp(settings_.district, 0, static_cast<int>(kDistricts.size()) - 1);
         DrawControls(s);
         DrawTripStatus();
+        if (settings_.show_party_search) DrawPartySearch(s);
         DrawZaishen();
         DrawDungeons();
     }
@@ -202,6 +252,12 @@ public:
         }
         const auto preview = FormatPost(Template(), "Bogroot Growths [HM]", "Gadd's Encampment", "Europe English 1");
         ImGui::TextWrapped(TR("Preview: %s"), preview.c_str());
+
+        ImGui::SeparatorText(TR("Party search"));
+        c |= ui::CheckboxHelp(TR("Show the party search list"), &settings_.show_party_search,
+                              TR("Parties currently looking for members in this district, read from the game's own party search."));
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        c |= ImGui::InputTextWithHint("##whisper", TR("Whisper to a party leader"), &settings_.whisper);
 
         ImGui::SeparatorText(TR("Window"));
         c |= ImGui::Checkbox(TR("Close the window after a click"), &settings_.close_on_click);
@@ -261,6 +317,140 @@ private:
             std::scoped_lock lock(mutex_);
             trip_.reset();
         }
+    }
+
+    // ------------------------------------------------------------------ party search
+
+    // Game thread: copies the game's party search list (about once a second) and runs queued requests.
+    void RefreshPartySearch(Clock::time_point now, GW::Constants::InstanceType type)
+    {
+        if (type != GW::Constants::InstanceType::Outpost && type != GW::Constants::InstanceType::Explorable) {
+            ads_.clear();
+            return;
+        }
+        for (const auto& p : pending_) {
+            switch (p.kind) {
+            case Pending::Advertise: GW::PartyMgr::SearchParty(p.type, p.text.empty() ? nullptr : p.text.c_str()); break;
+            case Pending::Cancel: GW::PartyMgr::SearchPartyCancel(); break;
+            case Pending::Whisper: GW::Chat::SendChat(p.to.c_str(), p.text.c_str()); break;
+            }
+        }
+        pending_.clear();
+        if (now < next_search_refresh_) return;
+        next_search_refresh_ = now + kSearchRefresh;
+        ads_.clear();
+        const auto* ctx = GW::GetPartyContext();
+        if (!ctx || !ctx->party_search.valid()) return;
+        for (const auto* ps : ctx->party_search) {
+            if (!ps) continue;
+            PartyAd ad;
+            ad.id = ps->party_search_id;
+            ad.type = ps->party_search_type;
+            ad.hard_mode = ps->hardmode != 0;
+            ad.district = ps->district;
+            ad.language = ps->language;
+            ad.size = ps->party_size;
+            ad.heroes = ps->hero_count;
+            ad.level = ps->level;
+            ad.primary = ps->primary;
+            ad.secondary = ps->secondary;
+            ad.leader = text::Narrow(std::wstring(ps->party_leader, wcsnlen(ps->party_leader, std::size(ps->party_leader))));
+            ad.message = text::Narrow(std::wstring(ps->message, wcsnlen(ps->message, std::size(ps->message))));
+            ad.mine = ctx->my_party_search_id != 0 && ctx->my_party_search_id == ad.id;
+            ads_.push_back(std::move(ad));
+        }
+    }
+
+    void DrawPartySearch(float s)
+    {
+        ImGui::SeparatorText(TR("Party search"));
+        std::vector<PartyAd> ads;
+        {
+            std::scoped_lock lock(mutex_);
+            ads = ads_;
+        }
+
+        ImGui::SetNextItemWidth(110 * s);
+        const char* type_label = settings_.party_type < 0 ? TR("All types") : kSearchTypes[static_cast<size_t>(std::min(settings_.party_type, 4))];
+        if (ImGui::BeginCombo("##pstype", type_label)) {
+            if (ImGui::Selectable(TR("All types"), settings_.party_type < 0)) settings_.party_type = -1, RequestSave();
+            for (int i = 0; i < static_cast<int>(kSearchTypes.size()); ++i) {
+                if (ImGui::Selectable(kSearchTypes[static_cast<size_t>(i)], settings_.party_type == i)) settings_.party_type = i, RequestSave();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (ImGui::Checkbox(TR("HM only"), &settings_.party_hm_only)) RequestSave();
+        ImGui::SameLine();
+        if (ImGui::Checkbox(TR("Search filter"), &settings_.party_only_matching)) RequestSave();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Only parties whose message or leader contains the text below."));
+        if (settings_.party_only_matching) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputTextWithHint("##psfilter", TR("e.g. Bogroot, UW, vanquish"), &filter_text_);
+        }
+
+        // Own advertisement.
+        const bool advertising = std::any_of(ads.begin(), ads.end(), [](const PartyAd& a) { return a.mine; });
+        ImGui::SetNextItemWidth(-130 * s);
+        ImGui::InputTextWithHint("##psmsg", TR("Message of your own party (max 31 characters)"), &settings_.party_search_text);
+        if (settings_.party_search_text.size() > 31) settings_.party_search_text.resize(31);
+        ImGui::SameLine();
+        if (advertising) {
+            if (ImGui::Button(TR("Stop search"), ImVec2(120 * s, 0))) Queue({Pending::Cancel});
+        } else if (ImGui::Button(TR("Advertise"), ImVec2(120 * s, 0))) {
+            const int t = settings_.party_type < 0 ? GW::PartySearchType_Hunting : settings_.party_type;
+            Queue({Pending::Advertise, static_cast<uint32_t>(t), {}, text::Widen(settings_.party_search_text)});
+            RequestSave();
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip(TR("Puts your party into the game's party search (type as chosen above)."));
+
+        if (!ImGui::BeginTable("##partysearch", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) return;
+        ImGui::TableSetupColumn("who", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+        ImGui::TableSetupColumn("lvl", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("size", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("type", ImGuiTableColumnFlags_WidthFixed);
+        int shown = 0;
+        for (const auto& a : ads) {
+            if (settings_.party_type >= 0 && static_cast<int>(a.type) != settings_.party_type) continue;
+            if (settings_.party_hm_only && !a.hard_mode) continue;
+            if (settings_.party_only_matching && !ContainsNoCase(a.message + " " + a.leader, filter_text_)) continue;
+            ++shown;
+            ImGui::PushID(static_cast<int>(a.id));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            const auto label = std::format("{}{}", a.leader.empty() ? "?" : a.leader, a.message.empty() ? "" : "  -  " + a.message);
+            const bool clicked = ImGui::Selectable(label.c_str(), a.mine, ImGuiSelectableFlags_SpanAllColumns);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip(TR("Click to whisper \"%s\" to %s.\n%s %s, %d heroes, district %u"), settings_.whisper.c_str(), a.leader.c_str(),
+                                  kSearchTypes[std::min<size_t>(a.type, 4)], LanguageName(a.language), static_cast<int>(a.heroes), a.district);
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextColored(ui::ToVec4(ui::color::TextSecondary), "%s/%s %u", GW::Constants::GetProfessionAcronym(static_cast<GW::Constants::Profession>(a.primary)),
+                               GW::Constants::GetProfessionAcronym(static_cast<GW::Constants::Profession>(a.secondary)), a.level);
+            ImGui::TableNextColumn();
+            ImGui::Text("%u/8", a.size);
+            ImGui::TableNextColumn();
+            ImGui::TextColored(ui::ToVec4(ui::color::TextMuted), "%s%s", kSearchTypes[std::min<size_t>(a.type, 4)], a.hard_mode ? " HM" : "");
+            ImGui::PopID();
+            if (clicked && !a.mine && !a.leader.empty() && !text::Trim(settings_.whisper).empty()) {
+                Queue({Pending::Whisper, 0, text::Widen(a.leader), text::Widen(settings_.whisper)});
+            }
+        }
+        ImGui::EndTable();
+        if (shown == 0) ui::TextSecondary(TR("No party is searching right now (the list fills while the game's party search is open or in an outpost)."));
+    }
+
+    struct Pending {
+        enum Kind { Advertise, Cancel, Whisper } kind = Cancel;
+        uint32_t type = 0;
+        std::wstring to;
+        std::wstring text;
+    };
+
+    void Queue(Pending p)
+    {
+        std::scoped_lock lock(mutex_);
+        pending_.push_back(std::move(p));
     }
 
     void DrawZaishen()
@@ -429,6 +619,10 @@ private:
     std::mutex mutex_;
     std::optional<Trip> trip_;
     std::deque<std::pair<char, std::wstring>> chat_;
+    std::vector<PartyAd> ads_;
+    std::vector<Pending> pending_;
+    Clock::time_point next_search_refresh_{};
+    std::string filter_text_;
     Clock::time_point next_chat_{};
 
     std::array<ZaishenRow, kZaishenKinds.size()> zaishen_{};

@@ -35,6 +35,8 @@ struct LauncherPrefs {
     bool close_after_inject = false;
     std::string filter = "all";
     std::string gw_path;             // Gw.exe started by the launcher's Play button
+    bool multi_launch = true;        // patch Gw.exe's single-instance check, so several clients can run
+    std::vector<std::string> extra_gw_paths;  // more Guild Wars folders for multilaunch (Gw.dat is locked per client)
     std::vector<GamePlugin> game_plugins;  // loaded into Gw.exe by the Play button, in this order
     std::string minimalus_style = "gwr";   // "classic", "gwr" or "gwr-gold": which Minimalus UI packs the combined tile loads
     bool igmm = false;               // In-game Mission Maps texture mod (part of the World Map module), loaded by Play

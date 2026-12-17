@@ -1,7 +1,7 @@
 // Port of GWToolbox++ DailyQuestsWindow (MIT): Zaishen Mission/Bounty/Combat/Vanquish,
 // Wanted by the Shining Blade, Vanguard, Nicholas Sandford and the Traveller, weekly bonuses.
 // Chat: /zm /zb /zc /zv /wanted /vanguard /nicholas /weekly [tomorrow].
-#include "BuiltinModules.h"
+#include "DailyQuests.h"
 #include "DailyQuestsData.h"
 #include "DailyRotation.h"
 #include "TravelApi.h"
@@ -10,7 +10,6 @@
 #include "game/WikiCache.h"
 
 #include <gwr/TextUtil.h>
-#include <gwr/sdk/ModuleBase.h>
 #include <gwr/ui/Theme.h>
 #include <gwr/ui/Widgets.h>
 
@@ -59,12 +58,6 @@ struct Column {
     const char* command;
     std::time_t epoch;
     std::time_t period;
-};
-
-struct DailyQuestsSettings {
-    int days = 7;
-    bool show_mission = true, show_bounty = true, show_combat = true, show_vanquish = true;
-    bool show_wanted = false, show_vanguard = false, show_sandford = false;
 };
 
 std::string Daily(int column, std::time_t t)
@@ -133,265 +126,212 @@ void Print(const std::string& message)
 constexpr const char* kTitles[] = {"Zaishen Mission", "Zaishen Bounty", "Zaishen Combat", "Zaishen Vanquish", "Wanted", "Vanguard", "Nicholas Sandford"};
 constexpr const wchar_t* kCommands[] = {L"zm", L"zb", L"zc", L"zv", L"wanted", L"vanguard"};
 
-class DailyQuests final : public sdk::ModuleBase<DailyQuestsSettings> {
-public:
-    DailyQuests() : ModuleBase("daily_quests") {}
-
-    void __cdecl Initialize() override
-    {
-        g_instance = this;
-        for (const auto* cmd : kCommands) GW::Chat::CreateCommand(&chat_entry_, cmd, OnCommand);
-        GW::Chat::CreateCommand(&chat_entry_, L"nicholas", OnCommand);
-        GW::Chat::CreateCommand(&chat_entry_, L"weekly", OnCommand);
-    }
-
-    void __cdecl Terminate() override
-    {
-        wiki_cache::Shared().Join();
-        g_instance = nullptr;
-        GW::Chat::DeleteCommand(&chat_entry_);
-    }
-
-    static inline DailyQuests* g_instance = nullptr;
-
-    void __cdecl Draw(bool* visible) override
-    {
-        if (!*visible) return;
-        ImGui::SetNextWindowSize(ImVec2(760, 360), ImGuiCond_FirstUseEver);
-        if (!ImGui::Begin(TR("Daily Quests##gwr"), visible)) {
-            ImGui::End();
+void __cdecl OnCommand(GW::HookStatus*, const wchar_t* cmd, int argc, const LPWSTR* argv)
+{
+    const std::wstring c0 = argc > 0 ? argv[0] : (cmd ? cmd : L"");
+    if (argc > 1 && (std::wstring_view(argv[1]) == L"travel" || std::wstring_view(argv[1]) == L"take")) {
+        constexpr std::pair<const wchar_t*, travel_api::Zaishen> kTravel[] = {
+            {L"zm", travel_api::Zaishen::Mission}, {L"zb", travel_api::Zaishen::Bounty},
+            {L"zc", travel_api::Zaishen::Combat}, {L"zv", travel_api::Zaishen::Vanquish}};
+        for (const auto& [name, kind] : kTravel) {
+            if (c0 != name) continue;
+            if (travel_api::Available()) travel_api::TravelZaishen(kind);
+            else Print(TR("Turn on the Travel module to travel to Zaishen quests"));
             return;
         }
-        DrawContent();
-        ImGui::End();
     }
+    const bool tomorrow = argc > 1 && std::wstring_view(argv[1]) == L"tomorrow";
+    const auto t = std::time(nullptr) + (tomorrow ? kDay : 0);
+    const std::wstring c = argc > 0 ? argv[0] : (cmd ? cmd : L"");
+    const char* when = tomorrow ? "Tomorrow" : "Today";
+    if (c == L"nicholas") return Print(TRF("Nicholas the Traveller: {}", Nicholas(t)));
+    if (c == L"weekly") return Print(TRF("Weekly bonus: {} / {}", WeeklyBonus(t, false), WeeklyBonus(t, true)));
+    for (int i = 0; i < 6; ++i) {
+        if (c == kCommands[i]) return Print(std::format("{}'s {}: {}", when, kTitles[i], Daily(i, t)));
+    }
+}
 
-    // with_wiki false: the table only; the selected page is drawn elsewhere (DrawWikiPane).
-    void DrawContent(bool with_wiki = true)
-    {
-        const auto now = std::time(nullptr);
-        ImGui::Text(TR("Nicholas the Traveller: %s"), Nicholas(now).c_str());
+// The Vanguard quest Lieutenant Langmar offers on a day, as its wiki page name.
+std::string VanguardQuest(std::time_t t)
+{
+    const std::string& who = kVanguard[Index(t, kVanguardEpoch, kDay, kVanguard.size())];
+    static constexpr std::pair<const char*, const char*> kQuests[] = {
+        {"Bandits", "Vanguard Annihilation: Bandits"},
+        {"Utini Wupwup", "Vanguard Bounty: Utini Wupwup"},
+        {"Ascalonian Noble", "Vanguard Rescue: Save the Ascalonian Noble"},
+        {"Undead", "Vanguard Annihilation: Undead"},
+        {"Blazefiend Griefblade", "Vanguard Bounty: Blazefiend Griefblade"},
+        {"Farmer Hamnet", "Vanguard Rescue: Farmer Hamnet"},
+        {"Charr", "Vanguard Annihilation: Charr"},
+        {"Countess Nadya", "Vanguard Bounty: Countess Nadya"},
+        {"Footman Tate", "Vanguard Rescue: Footman Tate"},
+    };
+    for (const auto& [key, quest] : kQuests) {
+        if (who == key) return quest;
+    }
+    return who;
+}
+
+// Pre-Searing: Lieutenant Langmar's Vanguard quest per day (plus Nicholas Sandford's item).
+
+}
+
+void DailyPanel::DrawPreSearing(const DailySettings& settings_)
+{
+    const auto now = std::time(nullptr);
+    ImGui::TextDisabled(TR("Daily quests change in %s"), Until(NextRotation(now, kVanguardEpoch, kDay)).c_str());
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
+    if (!ImGui::BeginTable("##predaily", 3, flags)) return;
+    ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 70);
+    ImGui::TableSetupColumn(TR("Vanguard"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
+    ImGui::TableSetupColumn("Nicholas Sandford", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+    ImGui::TableHeadersRow();
+    for (int d = 0; d < std::clamp(settings_.days, 7, 30); ++d) {
+        const auto t = now + d * kDay;
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        std::tm tm{};
+        localtime_s(&tm, &t);
+        ImGui::TextUnformatted(d == 0 ? TR("Today") : std::format("{:02}.{:02}.", tm.tm_mday, tm.tm_mon + 1).c_str());
+        ImGui::TableNextColumn();
+        ImGui::PushID(d);
+        const auto quest = VanguardQuest(t);
+        ImGui::TextUnformatted(quest.c_str());
         ImGui::SameLine();
-        ImGui::TextDisabled(TR("(changes in %s)"), Until(NextRotation(now, kNicholasEpoch, kWeek)).c_str());
-        ImGui::Text(TR("Weekly bonus: %s  ·  %s"), WeeklyBonus(now, false).c_str(), WeeklyBonus(now, true).c_str());
-        ImGui::TextDisabled(TR("Daily quests change in %s"), Until(NextRotation(now, kZaishenMissionEpoch, kDay)).c_str());
-
-        const bool wiki_open = with_wiki && !selected_.empty();
-        const float avail = ImGui::GetContentRegionAvail().x;
-        if (!ImGui::BeginChild("##dailyleft", ImVec2(wiki_open ? avail * 0.55f : 0.0f, 0.0f))) {
-            ImGui::EndChild();
-            return;
-        }
-
-        const bool shown[] = {settings_.show_mission, settings_.show_bounty, settings_.show_combat, settings_.show_vanquish,
-                              settings_.show_wanted,  settings_.show_vanguard, settings_.show_sandford};
-        int columns = 1;
-        for (const bool s : shown) columns += s ? 1 : 0;
-        if (ImGui::BeginTable("##daily", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupScrollFreeze(0, 1);
-            ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 70);
-            for (int c = 0; c < 7; ++c) {
-                if (shown[c]) ImGui::TableSetupColumn(kTitles[c]);
-            }
-            ImGui::TableHeadersRow();
-            for (int d = 0; d < std::clamp(settings_.days, 1, 60); ++d) {
-                const auto t = now + d * kDay;
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                std::tm tm{};
-                localtime_s(&tm, &t);
-                ImGui::TextUnformatted(d == 0 ? TR("Today") : std::format("{:02}.{:02}.", tm.tm_mday, tm.tm_mon + 1).c_str());
-                for (int c = 0; c < 7; ++c) {
-                    if (!shown[c]) continue;
-                    ImGui::TableNextColumn();
-                    const auto name = Daily(c, t);
-                    ImGui::PushID(d * 10 + c);
-                    const bool picked = selected_col_ == c && selected_day_ == d;
-                    if (ImGui::Selectable(name.c_str(), picked, ImGuiSelectableFlags_AllowDoubleClick)) {
-                        selected_ = DailyWiki(c, t);
-                        selected_col_ = c;
-                        selected_day_ = d;
-                        if (ImGui::IsMouseDoubleClicked(0) && c <= 3 && d == 0) {
-                            if (travel_api::Available()) travel_api::TravelZaishen(static_cast<travel_api::Zaishen>(c));
-                            else Print(TR("Turn on the Travel module to travel to Zaishen quests"));
-                        }
-                    }
-                    if (ImGui::IsItemHovered()) ImGui::SetTooltip(c <= 3 && d == 0 ? TR("Click for the wiki, double click to travel") : TR("Click for the wiki"));
-                    ImGui::PopID();
-                }
-            }
-            ImGui::EndTable();
-        }
-        ImGui::EndChild();
-        if (wiki_open) {
-            ImGui::SameLine();
-            if (ImGui::BeginChild("##dailyright", ImVec2(0, 0), ImGuiChildFlags_Borders)) DrawWiki();
-            ImGui::EndChild();
-        }
+        if (ui::WikiButton()) wiki_cache::Open(quest);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Open the wiki page"));
+        ImGui::PopID();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(Name(kNicholasSandford[Index(t, kSandfordEpoch, kDay, std::size(kNicholasSandford))]).c_str());
     }
+    ImGui::EndTable();
+}
 
-    // The Vanguard quest Lieutenant Langmar offers on a day, as its wiki page name.
-    static std::string VanguardQuest(std::time_t t)
-    {
-        const std::string& who = kVanguard[Index(t, kVanguardEpoch, kDay, kVanguard.size())];
-        static constexpr std::pair<const char*, const char*> kQuests[] = {
-            {"Bandits", "Vanguard Annihilation: Bandits"},
-            {"Utini Wupwup", "Vanguard Bounty: Utini Wupwup"},
-            {"Ascalonian Noble", "Vanguard Rescue: Save the Ascalonian Noble"},
-            {"Undead", "Vanguard Annihilation: Undead"},
-            {"Blazefiend Griefblade", "Vanguard Bounty: Blazefiend Griefblade"},
-            {"Farmer Hamnet", "Vanguard Rescue: Farmer Hamnet"},
-            {"Charr", "Vanguard Annihilation: Charr"},
-            {"Countess Nadya", "Vanguard Bounty: Countess Nadya"},
-            {"Footman Tate", "Vanguard Rescue: Footman Tate"},
-        };
-        for (const auto& [key, quest] : kQuests) {
-            if (who == key) return quest;
-        }
-        return who;
-    }
+void DailyPanel::DrawTable(const DailySettings& settings_)
+{
+    const auto now = std::time(nullptr);
+    ImGui::Text(TR("Nicholas the Traveller: %s"), Nicholas(now).c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled(TR("(changes in %s)"), Until(NextRotation(now, kNicholasEpoch, kWeek)).c_str());
+    ImGui::Text(TR("Weekly bonus: %s  ·  %s"), WeeklyBonus(now, false).c_str(), WeeklyBonus(now, true).c_str());
+    ImGui::TextDisabled(TR("Daily quests change in %s"), Until(NextRotation(now, kZaishenMissionEpoch, kDay)).c_str());
 
-    // Pre-Searing: Lieutenant Langmar's Vanguard quest per day (plus Nicholas Sandford's item).
-    void DrawPreSearing()
-    {
-        const auto now = std::time(nullptr);
-        ImGui::TextDisabled(TR("Daily quests change in %s"), Until(NextRotation(now, kVanguardEpoch, kDay)).c_str());
-        constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp;
-        if (!ImGui::BeginTable("##predaily", 3, flags)) return;
+    const bool shown[] = {settings_.show_mission, settings_.show_bounty, settings_.show_combat, settings_.show_vanquish,
+                          settings_.show_wanted,  settings_.show_vanguard, settings_.show_sandford};
+    int columns = 1;
+    for (const bool s : shown) columns += s ? 1 : 0;
+    if (ImGui::BeginTable("##daily", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
+        ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableSetupColumn(TR("Date"), ImGuiTableColumnFlags_WidthFixed, 70);
-        ImGui::TableSetupColumn(TR("Vanguard"), ImGuiTableColumnFlags_WidthStretch, 3.0f);
-        ImGui::TableSetupColumn("Nicholas Sandford", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+        for (int c = 0; c < 7; ++c) {
+            if (shown[c]) ImGui::TableSetupColumn(kTitles[c]);
+        }
         ImGui::TableHeadersRow();
-        for (int d = 0; d < std::clamp(settings_.days, 7, 30); ++d) {
+        for (int d = 0; d < std::clamp(settings_.days, 1, 60); ++d) {
             const auto t = now + d * kDay;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             std::tm tm{};
             localtime_s(&tm, &t);
             ImGui::TextUnformatted(d == 0 ? TR("Today") : std::format("{:02}.{:02}.", tm.tm_mday, tm.tm_mon + 1).c_str());
-            ImGui::TableNextColumn();
-            ImGui::PushID(d);
-            const auto quest = VanguardQuest(t);
-            ImGui::TextUnformatted(quest.c_str());
-            ImGui::SameLine();
-            if (ui::WikiButton()) wiki_cache::Open(quest);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Open the wiki page"));
-            ImGui::PopID();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(Name(kNicholasSandford[Index(t, kSandfordEpoch, kDay, std::size(kNicholasSandford))]).c_str());
+            for (int c = 0; c < 7; ++c) {
+                if (!shown[c]) continue;
+                ImGui::TableNextColumn();
+                const auto name = Daily(c, t);
+                ImGui::PushID(d * 10 + c);
+                const bool picked = selected_col_ == c && selected_day_ == d;
+                if (ImGui::Selectable(name.c_str(), picked, ImGuiSelectableFlags_AllowDoubleClick)) {
+                    selected_ = DailyWiki(c, t);
+                    selected_col_ = c;
+                    selected_day_ = d;
+                    if (ImGui::IsMouseDoubleClicked(0) && c <= 3 && d == 0) {
+                        if (travel_api::Available()) travel_api::TravelZaishen(static_cast<travel_api::Zaishen>(c));
+                        else Print(TR("Turn on the Travel module to travel to Zaishen quests"));
+                    }
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(c <= 3 && d == 0 ? TR("Click for the wiki, double click to travel") : TR("Click for the wiki"));
+                ImGui::PopID();
+            }
         }
         ImGui::EndTable();
     }
+}
 
-    void DrawWikiPane()
-    {
-        if (selected_.empty()) ImGui::TextDisabled("%s", TR("Click a daily quest to read its wiki walkthrough here."));
-        else DrawWiki();
-    }
+void DailyPanel::DrawWikiPane()
+{
+    if (selected_.empty()) ImGui::TextDisabled("%s", TR("Click a daily quest to read its wiki walkthrough here."));
+    else DrawWiki();
+}
 
-    void DrawWiki()
-    {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", selected_.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("x")) selected_.clear();
-        const auto& lookup = wiki_cache::Shared().Get(selected_);
-        if (lookup.state == wiki_cache::State::Loading) return ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki...")), void();
-        if (lookup.state == wiki_cache::State::Failed || lookup.page.walkthrough.empty()) {
-            ImGui::TextDisabled("%s", lookup.state == wiki_cache::State::Failed ? TR("The walkthrough could not be loaded.")
-                                                                               : TR("The wiki page has no walkthrough."));
-            if (ui::WikiButton()) wiki_cache::Open(selected_);
-            return;
-        }
-        const float indent = ImGui::GetStyle().IndentSpacing;
-        ImGui::PushTextWrapPos(0.0f);
-        for (const auto& b : lookup.page.walkthrough) {
-            using Kind = wiki::TextBlock::Kind;
-            if (b.kind == Kind::Heading) {
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(b.level <= 3 ? ui::color::Accent : ui::color::TextSecondary), "%s", b.text.c_str());
-                continue;
-            }
-            const float x = indent * static_cast<float>(b.level + (b.kind == Kind::Bullet ? 1 : 0));
-            if (x > 0) ImGui::Indent(x);
-            if (b.kind == Kind::Bullet) {
-                ImGui::Bullet();
-                ImGui::SameLine();
-            }
-            ImGui::TextUnformatted(b.text.c_str());
-            if (x > 0) ImGui::Unindent(x);
-        }
-        ImGui::PopTextWrapPos();
+void DailyPanel::DrawWiki()
+{
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", selected_.c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("x")) selected_.clear();
+    const auto& lookup = wiki_cache::Shared().Get(selected_);
+    if (lookup.state == wiki_cache::State::Loading) return ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki...")), void();
+    if (lookup.state == wiki_cache::State::Failed || lookup.page.walkthrough.empty()) {
+        ImGui::TextDisabled("%s", lookup.state == wiki_cache::State::Failed ? TR("The walkthrough could not be loaded.")
+                                                                           : TR("The wiki page has no walkthrough."));
         if (ui::WikiButton()) wiki_cache::Open(selected_);
+        return;
     }
-
-    std::string selected_;
-    int selected_col_ = -1, selected_day_ = -1;
-
-    void __cdecl DrawSettings() override
-    {
-        auto& s = settings_;
-        bool c = ImGui::SliderInt(TR("Days shown"), &s.days, 1, 60);
-        c |= ImGui::Checkbox(TR("Zaishen Mission"), &s.show_mission);
-        c |= ImGui::Checkbox(TR("Zaishen Bounty"), &s.show_bounty);
-        c |= ImGui::Checkbox(TR("Zaishen Combat"), &s.show_combat);
-        c |= ImGui::Checkbox(TR("Zaishen Vanquish"), &s.show_vanquish);
-        c |= ImGui::Checkbox(TR("Wanted by the Shining Blade"), &s.show_wanted);
-        c |= ImGui::Checkbox(TR("Vanguard"), &s.show_vanguard);
-        c |= ImGui::Checkbox(TR("Nicholas Sandford (pre-Searing)"), &s.show_sandford);
-        ImGui::TextDisabled(TR("Chat: /zm /zb /zc /zv /wanted /vanguard /nicholas /weekly, add 'tomorrow', or 'travel' after /zm /zb /zc /zv."));
-        if (c) RequestSave();
-    }
-
-private:
-    static void __cdecl OnCommand(GW::HookStatus*, const wchar_t* cmd, int argc, const LPWSTR* argv)
-    {
-        const std::wstring c0 = argc > 0 ? argv[0] : (cmd ? cmd : L"");
-        if (argc > 1 && (std::wstring_view(argv[1]) == L"travel" || std::wstring_view(argv[1]) == L"take")) {
-            constexpr std::pair<const wchar_t*, travel_api::Zaishen> kTravel[] = {
-                {L"zm", travel_api::Zaishen::Mission}, {L"zb", travel_api::Zaishen::Bounty},
-                {L"zc", travel_api::Zaishen::Combat}, {L"zv", travel_api::Zaishen::Vanquish}};
-            for (const auto& [name, kind] : kTravel) {
-                if (c0 != name) continue;
-                if (travel_api::Available()) travel_api::TravelZaishen(kind);
-                else Print(TR("Turn on the Travel module to travel to Zaishen quests"));
-                return;
-            }
+    const float indent = ImGui::GetStyle().IndentSpacing;
+    ImGui::PushTextWrapPos(0.0f);
+    for (const auto& b : lookup.page.walkthrough) {
+        using Kind = wiki::TextBlock::Kind;
+        if (b.kind == Kind::Heading) {
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(b.level <= 3 ? ui::color::Accent : ui::color::TextSecondary), "%s", b.text.c_str());
+            continue;
         }
-        const bool tomorrow = argc > 1 && std::wstring_view(argv[1]) == L"tomorrow";
-        const auto t = std::time(nullptr) + (tomorrow ? kDay : 0);
-        const std::wstring c = argc > 0 ? argv[0] : (cmd ? cmd : L"");
-        const char* when = tomorrow ? "Tomorrow" : "Today";
-        if (c == L"nicholas") return Print(TRF("Nicholas the Traveller: {}", Nicholas(t)));
-        if (c == L"weekly") return Print(TRF("Weekly bonus: {} / {}", WeeklyBonus(t, false), WeeklyBonus(t, true)));
-        for (int i = 0; i < 6; ++i) {
-            if (c == kCommands[i]) return Print(std::format("{}'s {}: {}", when, kTitles[i], Daily(i, t)));
+        const float x = indent * static_cast<float>(b.level + (b.kind == Kind::Bullet ? 1 : 0));
+        if (x > 0) ImGui::Indent(x);
+        if (b.kind == Kind::Bullet) {
+            ImGui::Bullet();
+            ImGui::SameLine();
         }
+        ImGui::TextUnformatted(b.text.c_str());
+        if (x > 0) ImGui::Unindent(x);
     }
-
-    GW::HookEntry chat_entry_;
-};
-
+    ImGui::PopTextWrapPos();
+    if (ui::WikiButton()) wiki_cache::Open(selected_);
 }
 
-void DrawPreSearingDailies()
+bool DailyPanel::DrawOptions(DailySettings& s)
 {
-    if (DailyQuests::g_instance) DailyQuests::g_instance->DrawPreSearing();
-    else ImGui::TextDisabled(TR("Turn on the Daily Quests module to see the dailies here."));
+    bool c = ImGui::SliderInt(TR("Days shown"), &s.days, 1, 60);
+    c |= ImGui::Checkbox(TR("Zaishen Mission"), &s.show_mission);
+    c |= ImGui::Checkbox(TR("Zaishen Bounty"), &s.show_bounty);
+    c |= ImGui::Checkbox(TR("Zaishen Combat"), &s.show_combat);
+    c |= ImGui::Checkbox(TR("Zaishen Vanquish"), &s.show_vanquish);
+    c |= ImGui::Checkbox(TR("Wanted by the Shining Blade"), &s.show_wanted);
+    c |= ImGui::Checkbox(TR("Vanguard"), &s.show_vanguard);
+    c |= ImGui::Checkbox(TR("Nicholas Sandford (pre-Searing)"), &s.show_sandford);
+    ImGui::TextDisabled(TR("Chat: /zm /zb /zc /zv /wanted /vanguard /nicholas /weekly, add 'tomorrow', or 'travel' after /zm /zb /zc /zv."));
+    return c;
 }
 
-void DrawDailyQuestsWiki()
+void DailyPanel::Initialize()
 {
-    if (DailyQuests::g_instance) DailyQuests::g_instance->DrawWikiPane();
+    for (const auto* cmd : kCommands) GW::Chat::CreateCommand(&chat_entry_, cmd, OnCommand);
+    GW::Chat::CreateCommand(&chat_entry_, L"nicholas", OnCommand);
+    GW::Chat::CreateCommand(&chat_entry_, L"weekly", OnCommand);
 }
 
-void DrawDailyQuestsContent(bool with_wiki)
+void DailyPanel::Terminate()
 {
-    if (DailyQuests::g_instance) DailyQuests::g_instance->DrawContent(with_wiki);
-    else ImGui::TextDisabled(TR("Turn on the Daily Quests module to see the dailies here."));
+    wiki_cache::Shared().Join();
+    GW::Chat::DeleteCommand(&chat_entry_);
 }
 
-sdk::IModule* CreateDailyQuests()
+int ZaishenQuestType(const std::string& name)
 {
-    return new DailyQuests();
+    if (name.empty()) return -1;
+    const std::time_t now = std::time(nullptr);
+    for (int column = 0; column < 4; ++column) {
+        if (Daily(column, now) == name) return column;
+    }
+    return -1;
 }
 
 }

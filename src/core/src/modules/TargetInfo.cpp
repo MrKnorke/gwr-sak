@@ -111,16 +111,19 @@ void TargetInfoPanel::Draw(TargetInfoSettings& settings, bool* visible)
     const bool valid = target && ((target->GetIsLivingType() && target->GetAsAgentLiving()->IsNPC()) || target->GetIsGadgetType());
     std::string name;
     if (valid) name = game_text::AgentName(target->agent_id, game_text::kEnglish);
-    const bool has_name = valid && !name.empty() && name != " ";
-    const wiki_cache::Lookup* info = has_name ? &wiki_cache::Shared().Get(name) : nullptr;
+    // Keep showing the last looked-up target until a new valid one is selected.
+    static std::string last_name;
+    if (valid && !name.empty() && name != " ") last_name = name;
+    const bool has_name = !last_name.empty();
+    const wiki_cache::Lookup* info = has_name ? &wiki_cache::Shared().Get(last_name) : nullptr;
 
     const auto title = std::format("Target Info - {}###gwr_target_info", info ? info->name : "(no target)");
     ImGui::SetNextWindowSize(ImVec2(380, 300), ImGuiCond_FirstUseEver);
     if (settings.auto_collapse) {
-        if (!valid) ImGui::SetNextWindowCollapsed(true, ImGuiCond_Always);
+        if (!has_name) ImGui::SetNextWindowCollapsed(true, ImGuiCond_Always);
         else if (was_collapsed_) ImGui::SetNextWindowCollapsed(false, ImGuiCond_Always);
     }
-    was_collapsed_ = !valid;
+    was_collapsed_ = !has_name;
     bool open = true;
     if (ImGui::Begin(title.c_str(), &open)) {
         if (!info) {

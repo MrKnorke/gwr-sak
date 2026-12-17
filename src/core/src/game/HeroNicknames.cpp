@@ -19,6 +19,7 @@ namespace {
 
 std::mutex g_mutex;
 std::map<std::string, std::string> g_names;
+std::map<std::string, std::string> g_seen;
 std::atomic<uint32_t> g_version{1};
 
 // The tag keeps pointing at these, so they must outlive the message.
@@ -88,6 +89,37 @@ void Replace(const std::map<std::string, std::string>& all)
     std::scoped_lock lock(g_mutex);
     if (g_names == all) return;
     g_names = all;
+    ++g_version;
+}
+
+std::string SeenName(uint32_t hero_id)
+{
+    std::scoped_lock lock(g_mutex);
+    const auto it = g_seen.find(std::to_string(hero_id));
+    return it == g_seen.end() ? std::string() : it->second;
+}
+
+void SetSeenName(uint32_t hero_id, const std::string& name)
+{
+    if (name.empty()) return;
+    std::scoped_lock lock(g_mutex);
+    auto& v = g_seen[std::to_string(hero_id)];
+    if (v == name) return;
+    v = name;
+    ++g_version;
+}
+
+std::map<std::string, std::string> AllSeen()
+{
+    std::scoped_lock lock(g_mutex);
+    return g_seen;
+}
+
+void ReplaceSeen(const std::map<std::string, std::string>& all)
+{
+    std::scoped_lock lock(g_mutex);
+    if (g_seen == all) return;
+    g_seen = all;
     ++g_version;
 }
 

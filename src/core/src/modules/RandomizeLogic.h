@@ -3,14 +3,16 @@
 // Game-independent part of the Randomize module: rolls a random build for the player or
 // a hero. Attribute and profession numbers are GW::Constants::Attribute / Profession,
 // item types GW::Constants::ItemType; the module feeds in what the character can use
-// (unlocked professions, known skills, max damage weapons in the bags).
+// (unlocked professions, known skills, weapons in the bags).
 //
 // Rules:
-// - If possible a max damage weapon is used, green and gold ones first. Its attribute
-//   decides the secondary profession when it is not one of the primary's.
-// - Otherwise the secondary is rolled over the ten professions, 10% each; rolling the
-//   primary means no secondary (Build::secondary 0: no skills or attributes of one).
-//   Locked professions are left out of the roll. It is rolled once per build, before the
+// - If possible a weapon from the bags is used: max damage weapons first (green and gold
+//   ones before the others), then the rest by rarity (gold, purple, blue, white). Its
+//   attribute decides the secondary profession when it is not one of the primary's.
+// - Otherwise the secondary is rolled: 10% no secondary (Build::secondary 0: no skills or
+//   attributes of one), 90% shared equally by the unlocked professions. Locked professions
+//   and ones without a skill for any of their attributes are left out of the roll. A build
+//   with a secondary always invests in at least one of its attributes. It is rolled once per build, before the
 //   rules below, so they do not skew it (a W/R or a Warrior without secondary may get no
 //   energy skill); only when nothing fits with it, the other attempts roll anew.
 // - 2-4 attributes (the weapon's included) share all attribute points of the character's
@@ -73,12 +75,17 @@ inline constexpr uint32_t kAnyWeaponType = 0xffffffff;
 // The weapon_req bit of an item type; 0 for staffs, wands and items that are no weapon.
 uint32_t WeaponTypeBit(int item_type);
 
+// Weapon tiers, best first: max damage weapons, then the others by rarity.
+inline constexpr int kWeaponTierMaxDamage = 0, kWeaponTierGold = 1, kWeaponTierPurple = 2, kWeaponTierBlue = 3,
+                     kWeaponTierWhite = 4;
+
 struct Weapon {
     uint32_t item_id = 0;
     int attribute = kNone;
     int requirement = 0;
-    bool preferred = false;              // green or gold
+    bool preferred = false;              // green or gold max damage weapon: first within its tier
     uint32_t type_bit = kAnyWeaponType;  // WeaponTypeBit of its item type
+    int tier = kWeaponTierMaxDamage;
 };
 
 // Where a skill goes on the bar.
@@ -108,7 +115,7 @@ struct Input {
     int current_secondary = 0;
     uint32_t unlocked_professions = 0;  // bit per profession
     int level = 20;
-    std::vector<Weapon> weapons;  // max damage weapons only
+    std::vector<Weapon> weapons;  // weapons in the bags (Weapon::tier orders them)
     std::vector<Skill> skills;    // skills the character may use
     uint32_t pet_skill = 0;       // Comfort Animal: goes on the bar with every Beast Mastery skill
 };

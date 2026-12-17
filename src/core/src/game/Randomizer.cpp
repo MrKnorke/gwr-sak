@@ -1,5 +1,6 @@
 // Randomizer: rolls a random build for you or one of your heroes (rules in RandomizeLogic.h),
-// equips a max damage weapon from your bags (green/gold first) and loads the template.
+// picks a weapon from your bags (max damage first, then gold, purple, blue, white), equips it
+// when "Equip weapon" is on and loads the template.
 #include "Randomizer.h"
 #include "../modules/RandomizeLogic.h"
 #include "BuildLoader.h"
@@ -14,6 +15,7 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Attribute.h>
+#include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Item.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Skill.h>
@@ -73,6 +75,65 @@ const GW::ProfessionState* ProfessionStateOf(uint32_t agent_id)
     return nullptr;
 }
 
+struct Target {
+    uint32_t agent_id = 0;
+    uint32_t hero_id = 0;  // 0 = you
+};
+
+struct TargetState {
+    int primary = 0;
+    int secondary = 0;
+    int level = 0;
+    uint32_t unlocked_professions = 0;
+};
+
+// Professions and level of you or a hero. In an outpost heroes are no agents in the world
+// (GetAgentByID gives nothing), so their data comes from the party and profession lists.
+std::optional<TargetState> StateOf(const Target& t)
+{
+    TargetState s;
+    const auto* agent = GW::Agents::GetAgentByID(t.agent_id);
+    const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
+    const auto* prof = ProfessionStateOf(t.agent_id);
+    if (living) {
+        s.primary = static_cast<int>(living->primary);
+        s.secondary = static_cast<int>(living->secondary);
+        s.level = living->level;
+    }
+    else if (prof) {
+        s.primary = static_cast<int>(prof->primary);
+        s.secondary = static_cast<int>(prof->secondary);
+    }
+    if (prof) s.unlocked_professions = prof->unlocked_professions;
+    if (t.hero_id) {
+        const auto* world = GW::GetWorldContext();
+        const GW::HeroInfo* info = nullptr;
+        if (world && world->hero_info.valid()) {
+            for (const auto& h : world->hero_info) {
+                if (static_cast<uint32_t>(h.hero_id) == t.hero_id) info = &h;
+            }
+        }
+        if (!s.level) {
+            const GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+            if (party && party->heroes.valid()) {
+                for (const auto& h : party->heroes) {
+                    if (h.agent_id == t.agent_id) s.level = static_cast<int>(h.level);
+                }
+            }
+        }
+        if (info) {
+            if (!s.primary) s.primary = static_cast<int>(info->primary);
+            if (!living && !prof) s.secondary = static_cast<int>(info->secondary);
+            if (!s.level) s.level = static_cast<int>(info->level);
+        }
+        // Heroes can take any profession as secondary.
+        for (uint32_t p = 1; p <= 10; ++p) s.unlocked_professions |= 1u << p;
+    }
+    if (s.primary <= 0 || s.primary > 10) return std::nullopt;
+    if (!s.level) s.level = 20;
+    return s;
+}
+
 bool IsPreferred(const GW::Item* item)
 {
     const bool green = (item->interaction & 0x10) != 0;
@@ -97,25 +158,49 @@ bool IsInventoryBag(const GW::Bag* bag)
     return id >= GW::Constants::Bag::Backpack && id <= GW::Constants::Bag::Equipment_Pack;
 }
 
-// A max damage weapon with an attribute requirement, or nullopt.
+// Tier of a weapon that is no max damage weapon: by rarity (green counts as gold).
+int RarityTier(const GW::Item* item)
+{
+    if ((item->interaction & 0x10) != 0) return rnd::kWeaponTierGold;      // green
+    if ((item->interaction & 0x400000) != 0) return rnd::kWeaponTierPurple;
+    if ((item->interaction & 0x20000) != 0) return rnd::kWeaponTierGold;
+    if (item->single_item_name && item->single_item_name[0] == 0xA3F) return rnd::kWeaponTierBlue;
+    return rnd::kWeaponTierWhite;
+}
+
+// Attribute of a martial weapon type, for weapons without a requirement mod.
+int TypeAttribute(int item_type)
+{
+    using A = GW::Constants::Attribute;
+    switch (item_type) {
+    case 2: return static_cast<int>(A::AxeMastery);
+    case 5: return static_cast<int>(A::Marksmanship);
+    case 15: return static_cast<int>(A::HammerMastery);
+    case 27: return static_cast<int>(A::Swordsmanship);
+    case 32: return static_cast<int>(A::DaggerMastery);
+    case 35: return static_cast<int>(A::ScytheMastery);
+    case 36: return static_cast<int>(A::SpearMastery);
+    default: return rnd::kNone;  // staffs and wands: the attribute comes from the mod only
+    }
+}
+
+// A weapon whose attribute is known, with its tier (max damage first, then by rarity), or nullopt.
 std::optional<rnd::Weapon> AsWeapon(const GW::Item* item)
 {
     if (!item) return std::nullopt;
-    const int base = rnd::BaseMaxDamage(static_cast<int>(item->type));
+    const int type = static_cast<int>(item->type);
+    const int base = rnd::BaseMaxDamage(type);
     if (base == 0) return std::nullopt;
     const GW::ItemModifier* damage = Modifier(item, 0xA7A8);  // arg1 max, arg2 min damage
     const GW::ItemModifier* req = Modifier(item, 0x2798);     // arg1 attribute, arg2 requirement
-    if (!damage || !req || static_cast<int>(damage->arg1()) < base) return std::nullopt;
-    const int attribute = static_cast<int>(req->arg1());
-    const int requirement = static_cast<int>(req->arg2() & 0xF);
+    const int attribute = req ? static_cast<int>(req->arg1()) : TypeAttribute(type);
+    const int requirement = req ? static_cast<int>(req->arg2() & 0xF) : 0;
     if (rnd::AttributeProfession(attribute) == 0) return std::nullopt;
-    return rnd::Weapon{item->item_id, attribute, requirement, IsPreferred(item), rnd::WeaponTypeBit(static_cast<int>(item->type))};
+    const bool max_damage = damage && req && static_cast<int>(damage->arg1()) >= base;
+    rnd::Weapon w{item->item_id, attribute, requirement, max_damage && IsPreferred(item), rnd::WeaponTypeBit(type)};
+    w.tier = max_damage ? rnd::kWeaponTierMaxDamage : RarityTier(item);
+    return w;
 }
-
-struct Target {
-    uint32_t agent_id = 0;
-    uint32_t hero_id = 0;  // 0 = you
-};
 
 struct Pending {
     Target target;
@@ -304,15 +389,14 @@ struct Randomizer::Impl {
         auto& p = *pending_;
         const auto now = Clock::now();
         if (now < p.since) return;
-        const auto* agent = GW::Agents::GetAgentByID(p.target.agent_id);
-        const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
-        if (!living) {
+        const auto state = StateOf(p.target);
+        if (!state) {
             pending_.reset();
             return;
         }
         switch (p.stage) {
         case 0:
-            if ((settings_.load_template || force_) && static_cast<int>(living->secondary) != p.secondary && p.secondary != 0) {
+            if ((settings_.load_template || force_) && state->secondary != p.secondary && p.secondary != 0) {
                 const uint32_t id = p.target.agent_id;
                 const auto prof = static_cast<GW::Constants::Profession>(p.secondary);
                 GW::GameThread::Enqueue([id, prof] { GW::SkillbarMgr::ChangeSecondProfession(id, prof); });
@@ -323,7 +407,7 @@ struct Randomizer::Impl {
             p.stage = 2;
             return;
         case 1:
-            if (static_cast<int>(living->secondary) == p.secondary) {
+            if (state->secondary == p.secondary) {
                 p.stage = 2;
                 p.since = now + std::chrono::milliseconds(150);
             }
@@ -455,22 +539,23 @@ struct Randomizer::Impl {
 
     void Roll(const Target& target)
     {
-        const auto* agent = GW::Agents::GetAgentByID(target.agent_id);
-        const auto* living = agent ? agent->GetAsAgentLiving() : nullptr;
-        const auto* state = ProfessionStateOf(target.agent_id);
-        if (!living) return;
+        const auto state = StateOf(target);
+        if (!state) {
+            sdk::Toast(sdk::LogLevel::Warn, TR("Could not read the professions of this character"));
+            return;
+        }
 
         rnd::Input in;
-        in.primary = static_cast<int>(living->primary);
-        in.current_secondary = static_cast<int>(living->secondary);
-        in.level = living->level;
-        in.unlocked_professions = state ? state->unlocked_professions : 0;
+        in.primary = state->primary;
+        in.current_secondary = state->secondary;
+        in.level = state->level;
+        in.unlocked_professions = state->unlocked_professions;
         in.unlocked_professions |= 1u << static_cast<uint32_t>(in.current_secondary);
 
-        if (settings_.equip_weapon) {
-            // Only the inventory (backpack, belt pouch, bags, equipment pack): no storage, nothing equipped.
-            for (auto id = GW::Constants::Bag::Backpack; id <= GW::Constants::Bag::Equipment_Pack; ++id) AddWeapons(GW::Items::GetBag(id), in.weapons);
-        }
+        // The build always fits a weapon from the bags; "Equip weapon" only decides whether it is
+        // equipped. Only the inventory (backpack, belt pouch, bags, equipment pack): no storage,
+        // nothing equipped.
+        for (auto id = GW::Constants::Bag::Backpack; id <= GW::Constants::Bag::Equipment_Pack; ++id) AddWeapons(GW::Items::GetBag(id), in.weapons);
 
         const TargetCodes codes = LearnTargetCodes();
         for (uint32_t id = 1; id <= kLastSkillId; ++id) {
@@ -557,9 +642,13 @@ struct Randomizer::Impl {
         if (build_.weapon_item_id) {
             const std::string& name = weapon_name_.empty() ? std::string() : game_text::Decode(weapon_name_);
             ImGui::Text("%s %s", TR("Weapon:"), name.empty() ? "..." : name.c_str());
+            if (!settings_.equip_weapon) {
+                ImGui::SameLine();
+                ui::TextSecondary("%s", TR("(not equipped)"));
+            }
         }
         else {
-            ui::TextSecondary("%s", TR("No usable max damage weapon in your bags."));
+            ui::TextSecondary("%s", TR("No usable weapon in your bags."));
         }
         ImGui::Spacing();
         for (const auto& [attribute, rank] : build_.attributes) ImGui::BulletText("%s: %d", AttributeName(attribute).c_str(), rank);

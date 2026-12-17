@@ -21,6 +21,9 @@
 #include "game/GameText.h"
 #include "game/GwDat.h"
 #include "game/Http.h"
+#include "game/PartyWindow.h"
+#include <GWCA/Context/WorldContext.h>
+#include <GWCA/GameEntities/Hero.h>
 #include "game/WikiCache.h"
 #include "game/WorldOverlayLogic.h"
 
@@ -49,6 +52,8 @@
 #include <GWCA/Managers/StoCMgr.h>
 #include <GWCA/Managers/UIMgr.h>
 #include <GWCA/Packets/StoC.h>
+#include <GWCA/Utilities/Hooker.h>
+#include <GWCA/Utilities/Scanner.h>
 
 #include <imgui.h>
 
@@ -127,6 +132,17 @@ struct InventoryManagerSettings {
     bool repeat_identify = true;
     bool drop_on_drag_out = true;  // overview: an item dragged out of the window and let go is dropped
     bool info_on_right_click = true;  // right-click an item in the game's bags / storage: item info menu
+    // Slot overlay: colored frames around items in the game's own inventory window (GWToolbox Inventory Overlay)
+    bool overlay_enabled = true;
+    bool overlay_in_outpost = true;
+    bool overlay_in_explorable = true;
+    bool overlay_usable = true;
+    bool overlay_starred = true;
+    bool overlay_unidentified = false;
+    bool overlay_blue = false;
+    bool overlay_purple = false;
+    bool overlay_gold = false;
+    bool overlay_green = false;
     // Inventory overview window
     int overview_view = 0;          // OverviewView
     int overview_columns = 0;       // 0 = as many as fit
@@ -345,10 +361,13 @@ void DrawDyeLiquid(ImDrawList* draw, ImVec2 a, ImVec2 b, ImU32 color)
 // Item ids change between sessions, so a star is remembered by what the item is: model, type and mods
 // (plus the name for stackables). Identical copies of an item share their star. Identifying an item
 // keeps its star: the name is left out for items that do not stack.
+// Stars are per character: the character's name is part of the key, so a star never shows on another character.
 uint64_t StarKey(const GW::Item* item)
 {
     uint64_t h = 1469598103934665603ull;
     const auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    for (const wchar_t* c = GW::PlayerMgr::GetPlayerName(); c && *c; ++c) mix(*c);
+    mix(0xFFFF);
     mix(item->model_id);
     mix(item->model_file_id);
     mix(static_cast<uint64_t>(item->type));
@@ -453,6 +472,103 @@ std::string DisplayName(const GW::Item* item)
         if (!name.empty() && name != " ") return name;
     }
     return ItemName(item);
+}
+
+// --- slot overlay: the game's inventory slot frames (InvSlot.cpp), tracked by id as they are created and destroyed
+
+GW::UI::UIInteractionCallback g_slot_func = nullptr;
+GW::UI::UIInteractionCallback g_slot_ret = nullptr;
+std::mutex g_slot_mutex;
+std::vector<uint32_t> g_slot_frames;
+
+void __cdecl OnInventorySlot(GW::UI::InteractionMessage* message, void* wparam, void* lparam)
+{
+    GW::Hook::EnterHook();
+    if (message && message->message_id == GW::UI::UIMessage::kDestroyFrame) {
+        std::lock_guard lock(g_slot_mutex);
+        std::erase(g_slot_frames, message->frame_id);
+    }
+    g_slot_ret(message, wparam, lparam);
+    if (message && message->message_id == GW::UI::UIMessage::kInitFrame) {
+        std::lock_guard lock(g_slot_mutex);
+        g_slot_frames.push_back(message->frame_id);
+    }
+    GW::Hook::LeaveHook();
+}
+
+void InstallSlotHook()
+{
+    if (g_slot_func) return;
+    const uintptr_t assertion = GW::Scanner::FindAssertion("InvSlot.cpp", "!m_dragOverlayTexture", 0, 0);
+    const uintptr_t func = assertion ? GW::Scanner::ToFunctionStart(assertion, 0xfff) : 0;
+    if (!func) {
+        sdk::Log(sdk::LogLevel::Warn, "inventory_manager", "inventory slot callback not found: no slot overlay");
+        return;
+    }
+    g_slot_func = reinterpret_cast<GW::UI::UIInteractionCallback>(func);
+    if (GW::Hook::CreateHook(&g_slot_func, &OnInventorySlot, &g_slot_ret) != 0) {
+        sdk::Log(sdk::LogLevel::Warn, "inventory_manager", "could not hook the inventory slot callback");
+        g_slot_func = nullptr;
+        return;
+    }
+    GW::Hook::EnableHooks(g_slot_func);
+}
+
+void RemoveSlotHook()
+{
+    if (!g_slot_func) return;
+    GW::Hook::DisableHooks(g_slot_func);
+    GW::Hook::RemoveHook(g_slot_func);
+    g_slot_func = nullptr;
+    std::lock_guard lock(g_slot_mutex);
+    g_slot_frames.clear();
+}
+
+// --- merchant sell list: starred items get no row (GWToolbox "hide from merchant window")
+
+using AddVendorRowFn = void(__fastcall*)(void* ecx, void* edx, uint32_t frame, uint32_t item_id);
+AddVendorRowFn g_vendor_row_func = nullptr;
+AddVendorRowFn g_vendor_row_ret = nullptr;
+std::atomic<GW::Merchant::TransactionType> g_vendor_tab{};  // tab the vendor window shows (kVendorWindow)
+
+void __fastcall OnAddVendorRow(void* ecx, void* edx, uint32_t frame, uint32_t item_id)
+{
+    GW::Hook::EnterHook();
+    const auto tab = g_vendor_tab.load();
+    const bool sell_tab = tab == GW::Merchant::TransactionType::MerchantSell || tab == GW::Merchant::TransactionType::TraderSell;
+    if (!(sell_tab && IsStarred(GW::Items::GetItemById(item_id)))) g_vendor_row_ret(ecx, edx, frame, item_id);
+    GW::Hook::LeaveHook();
+}
+
+void InstallVendorRowHook()
+{
+    if (g_vendor_row_func) return;
+    const uintptr_t found = GW::Scanner::Find("\x83\xc4\x04\x80\x78\x04\x06\x0f\x84\xd3\x00\x00\x00\x6a\x02\xff\x37", nullptr, -0x10);
+    if (!found) {
+        sdk::Log(sdk::LogLevel::Warn, "inventory_manager", "merchant list row function not found: starred items stay in the sell list");
+        return;
+    }
+    g_vendor_row_func = reinterpret_cast<AddVendorRowFn>(found);
+    if (GW::Hook::CreateHook(&g_vendor_row_func, &OnAddVendorRow, &g_vendor_row_ret) != 0) {
+        sdk::Log(sdk::LogLevel::Warn, "inventory_manager", "could not hook the merchant list row function");
+        g_vendor_row_func = nullptr;
+        return;
+    }
+    GW::Hook::EnableHooks(g_vendor_row_func);
+}
+
+void RemoveVendorRowHook()
+{
+    if (!g_vendor_row_func) return;
+    GW::Hook::DisableHooks(g_vendor_row_func);
+    GW::Hook::RemoveHook(g_vendor_row_func);
+    g_vendor_row_func = nullptr;
+}
+
+const GW::Item* SlotItem(const GW::UI::Frame* frame)
+{
+    if (!(frame && frame->tooltip_info && frame->tooltip_info->payload && frame->tooltip_info->payload_len >= sizeof(uint32_t))) return nullptr;
+    return GW::Items::GetItemById(frame->tooltip_info->payload[0]);
 }
 
 struct NicholasVisit {
@@ -867,6 +983,12 @@ public:
     void __cdecl Initialize() override
     {
         g_inventory = this;
+        InstallSlotHook();
+        InstallVendorRowHook();
+        GW::UI::RegisterUIMessageCallback(&ui_entry_, GW::UI::UIMessage::kVendorWindow,
+                                          [](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
+                                              if (wparam) g_vendor_tab = static_cast<const GW::UI::UIPacket::kVendorWindow*>(wparam)->transaction_type;
+                                          }, -0x8000);
         GW::Items::RegisterItemClickCallback(&click_entry_, [this](GW::HookStatus* status, GW::UI::UIPacket::kMouseAction* action, GW::Item* item) {
             OnItemClick(status, action, item);
         });
@@ -953,6 +1075,8 @@ public:
 
     void __cdecl Terminate() override
     {
+        RemoveSlotHook();
+        RemoveVendorRowHook();
         GW::Items::RemoveItemClickCallback(&click_entry_);
         GW::UI::RemoveUIMessageCallback(&ui_entry_);
         GW::StoC::RemoveCallbacks(&salvage_packet_entry_);
@@ -1038,6 +1162,7 @@ public:
         DrawStarMovePopup();
         DrawRepeatBadge();
         DrawItemInfoMenu();
+        DrawSlotOverlay();
         // The module's window is the Inventory overview (/inventory toggles it).
         if (std::exchange(toggle_overview_request_, false)) *visible = !*visible;
         // Hidden (not closed) while the world map is up, so it does not cover the map.
@@ -1095,6 +1220,26 @@ public:
         c |= ui::CheckboxHelp(TR("Right-click an item for its info"), &s.info_on_right_click,
                               TR("Right-click an item in your bags or storage to see what it is worth, what it salvages into\n"
                               "and which collectors and traders take it."));
+        ImGui::SeparatorText(TR("Slot overlay"));
+        c |= ui::CheckboxHelp(TR("Frame items in the game's inventory"), &s.overlay_enabled,
+                              TR("Draws a colored frame around chosen items in the game's own inventory window,\n"
+                              "so you spot them at a glance."));
+        ImGui::BeginDisabled(!s.overlay_enabled);
+        c |= ImGui::Checkbox(TR("In outposts"), &s.overlay_in_outpost);
+        ImGui::SameLine();
+        c |= ImGui::Checkbox(TR("In explorable areas"), &s.overlay_in_explorable);
+        c |= ui::CheckboxHelp(TR("Consumables"), &s.overlay_usable, TR("Consumable items, in gold."));
+        c |= ui::CheckboxHelp(TR("Starred items"), &s.overlay_starred, TR("Items marked with a star, in pink."));
+        c |= ui::CheckboxHelp(TR("Unidentified items"), &s.overlay_unidentified, TR("Items that are not identified yet, in grey."));
+        ImGui::TextUnformatted(TR("By rarity:"));
+        c |= ImGui::Checkbox(TR("Blue##ovl"), &s.overlay_blue);
+        ImGui::SameLine();
+        c |= ImGui::Checkbox(TR("Purple##ovl"), &s.overlay_purple);
+        ImGui::SameLine();
+        c |= ImGui::Checkbox(TR("Gold##ovl"), &s.overlay_gold);
+        ImGui::SameLine();
+        c |= ImGui::Checkbox(TR("Green##ovl"), &s.overlay_green);
+        ImGui::EndDisabled();
         ImGui::SeparatorText(TR("Inventory overview"));
         c |= ui::CheckboxHelp(TR("Drag an item out of the window to drop it"), &s.drop_on_drag_out,
                               TR("In explorable areas, an item from your bags dragged out of the Inventory overview and let go\n"
@@ -2357,6 +2502,45 @@ private:
         draw->AddText(p, ui::color::Text, text.c_str());
     }
 
+    // Frames in the game's inventory slots: starred, consumable, unidentified or chosen rarities (GWToolbox Inventory Overlay).
+    void DrawSlotOverlay() const
+    {
+        const auto& s = settings_;
+        if (!s.overlay_enabled) return;
+        const auto instance = GW::Map::GetInstanceType();
+        if (!((instance == GW::Constants::InstanceType::Outpost && s.overlay_in_outpost) ||
+              (instance == GW::Constants::InstanceType::Explorable && s.overlay_in_explorable))) return;
+        std::vector<uint32_t> ids;
+        {
+            std::lock_guard lock(g_slot_mutex);
+            ids = g_slot_frames;
+        }
+        if (ids.empty()) return;
+        const GW::UI::Frame* root = GW::UI::GetRootFrame();
+        if (!root) return;
+        const ImVec2 origin = ImGui::GetMainViewport()->Pos;
+        ImDrawList* draw = ImGui::GetBackgroundDrawList();
+        const float scale = sdk::Scale();
+        for (const uint32_t id : ids) {
+            const GW::UI::Frame* frame = GW::UI::GetFrameById(id);
+            if (!frame || !frame->IsVisible()) continue;
+            const GW::Item* item = SlotItem(frame);
+            if (!item) continue;
+            ImU32 color = 0;
+            const auto rarity = RarityOf(item);
+            if (s.overlay_starred && IsStarred(item)) color = IM_COL32(255, 105, 180, 255);
+            else if (s.overlay_usable && item->type == ItemType::Usable) color = IM_COL32(255, 204, 86, 255);
+            else if (s.overlay_unidentified && !IsIdentified(item) && rarity != inv::Rarity::White) color = IM_COL32(190, 190, 190, 255);
+            else if ((s.overlay_blue && rarity == inv::Rarity::Blue) || (s.overlay_purple && rarity == inv::Rarity::Purple) ||
+                     (s.overlay_gold && rarity == inv::Rarity::Gold) || (s.overlay_green && rarity == inv::Rarity::Green)) color = RarityColor(rarity);
+            if (!color) continue;
+            const auto tl = frame->position.GetTopLeftOnScreen(root);
+            const auto br = frame->position.GetBottomRightOnScreen(root);
+            draw->AddRect(ImVec2(std::round(tl.x) + origin.x + 1.0f, std::round(tl.y) + origin.y + 1.0f),
+                          ImVec2(std::round(br.x) + origin.x - 1.0f, std::round(br.y) + origin.y - 1.0f), color, 0.0f, 2.0f * scale);
+        }
+    }
+
     // --- Inventory overview
 
     struct Selection {
@@ -2646,7 +2830,10 @@ private:
 
     void RequestUse(const Tile& t, bool stale)
     {
-        if (stale || t.bag < Bag::Backpack || t.bag > Bag::Equipment_Pack) {
+        // Equipment and upgrade parts may also be used straight from the Xunlai chest.
+        const bool chest_ok = t.bag >= Bag::Storage_1 && t.bag <= Bag::Storage_14
+                              && (EquipsOnUse(t.type) || NeedsTargetItem(t.type)) && GW::Items::CanAccessXunlaiChest();
+        if (stale || (!chest_ok && (t.bag < Bag::Backpack || t.bag > Bag::Equipment_Pack))) {
             sdk::Toast(sdk::LogLevel::Warn, TR("Only items in your bags can be used or equipped"));
             return;
         }
@@ -2733,7 +2920,7 @@ private:
             const float gap = style.ItemSpacing.x;
             const float frame_h = ImGui::GetFrameHeight();
             const float row_right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-            const float sort_w = frame_h * 3.0f + gap * 2.0f; // Account + sort + gear, right-aligned
+            const float sort_w = frame_h * 2.0f + gap; // Account + gear, right-aligned
             const float search_min = ImGui::CalcTextSize("0000000000").x + frame_h * 2.1f;
             auto chips_width = [&](const char* const* labels, int count) {
                 float w = 0.0f;
@@ -2763,7 +2950,7 @@ private:
             ImGui::PushItemFlag(ImGuiItemFlags_NoTabStop, true);
             ui::SearchBox("##inv_search", &filter_, TR("Search items..."), search_w);
             ImGui::PopItemFlag();
-            DrawSortButton();
+            DrawAccountButton();
             ImGui::SameLine();
             if (ui::IconButton("##inv_options", "gear", ImGui::GetFrameHeight(), TR("Grid options"))) ImGui::OpenPopup("##inv_options_popup");
             DrawOverviewOptions();
@@ -2795,25 +2982,27 @@ private:
 
     // --- Sort and salvage (what the old Inventory Manager window offered)
 
-    // One Sort button at the right end of the top row. It sorts what the current view shows:
+    void DrawAccountButton()
+    {
+        // Account overview, right-aligned together with the options gear that follows it.
+        const float h = ImGui::GetFrameHeight();
+        const float w = h * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+        ImGui::SameLine();
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - w));
+        if (ui::IconButton("##inv_account", "users", h, TR("Account overview: items of all your characters and the storage"), account_visible_)) account_visible_ = !account_visible_;
+    }
+
+    // The labelled Sort button, next to Salvage in the actions bar. It sorts what the current view shows:
     // Bags -> bags, Storage -> Xunlai storage, Materials/Everything -> bags, then storage when reachable.
-    void DrawSortButton()
+    void DrawSortButton(bool compact = false)
     {
         const bool idle = sort_target_ == SortTarget::None && !salvage_running_;
         const bool storage_ok = CanMoveToFromStorage();
         const int view = OverviewViewIndex();
         const bool storage_only = view == 1;
         const bool enabled = idle && (!storage_only || storage_ok);
-
-        // Icon only, right-aligned together with the options gear that follows it.
-        const float h = ImGui::GetFrameHeight();
-        const float w = h * 3.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f;
-        ImGui::SameLine();
-        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - w));
-        if (ui::IconButton("##inv_account", "users", h, TR("Account overview: items of all your characters and the storage"), account_visible_)) account_visible_ = !account_visible_;
-        ImGui::SameLine();
-        if (ui::IconButton("##inv_sort", "list", h, nullptr, false, enabled ? 0 : ui::color::TextMuted) && enabled) {
+        if (ui::SecondaryButton(compact ? "##inv_sort" : TR("Sort"), "list", ImVec2(0, 0), enabled)) {
             sort_request_ = storage_only ? SortTarget::Storage : SortTarget::Bags;
             sort_then_storage_ = view >= 2 && storage_ok;
         }
@@ -2909,12 +3098,14 @@ private:
         const uint32_t on_char = GW::Items::GetGoldAmountOnCharacter();
         if (IsMelandrusAccord()) {
             ImGui::PushFont(nullptr, ui::kFontSizeSmall);
-            const bool compact = !BarFits(0.f, {TR("Identify"), TR("Salvage")});
+            const bool compact = !BarFits(0.f, {TR("Identify"), TR("Salvage"), TR("Sort")});
             ImGui::PopFont();
             ImGui::PushFont(nullptr, ui::kFontSizeSmall);
             DrawIdentifyAllButton(compact);
             ImGui::SameLine();
             DrawSalvageAllButton(compact);
+            ImGui::SameLine();
+            DrawSortButton(compact);
             ImGui::PopFont();
             return;
         }
@@ -2926,7 +3117,7 @@ private:
 
         ImGui::PushFont(nullptr, ui::kFontSizeSmall);
         // Too narrow for the labels: show only the icons (the tooltips still say what they do).
-        const bool compact = !BarFits(0.f, {TR("Deposit"), TR("Withdraw"), TR("Store mats"), TR("Identify"), TR("Salvage")});
+        const bool compact = !BarFits(0.f, {TR("Deposit"), TR("Withdraw"), TR("Store mats"), TR("Identify"), TR("Salvage"), TR("Sort")});
         ImGui::PopFont();
 
         ImGui::PushFont(nullptr, ui::kFontSizeSmall);
@@ -2951,6 +3142,8 @@ private:
         DrawIdentifyAllButton(compact);
         ImGui::SameLine();
         DrawSalvageAllButton(compact);
+        ImGui::SameLine();
+        DrawSortButton(compact);
         ImGui::PopFont();
         DrawGoldPopup(s);
     }
@@ -3261,11 +3454,34 @@ private:
         const char* current = char_hero_ ? build_loader::HeroName(char_hero_) : me.c_str();
         ImGui::Spacing();
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::BeginCombo("##char_choice", current)) {
-            if (ImGui::Selectable(me.c_str(), char_hero_ == 0)) SetCharacterChoice(0);
+        // Class colour of you / a hero (0 = unknown).
+        const auto class_of = [](uint32_t hero_id) -> uint32_t {
+            if (hero_id == 0) {
+                const GW::AgentLiving* self = GW::Agents::GetControlledCharacter();
+                return self ? static_cast<uint32_t>(self->primary) : 0;
+            }
+            const auto* world = GW::GetWorldContext();
+            if (!world || !world->hero_info.valid()) return 0;
+            for (const auto& i : world->hero_info) {
+                if (static_cast<uint32_t>(i.hero_id) == hero_id) return static_cast<uint32_t>(i.primary);
+            }
+            return 0;
+        };
+        const uint32_t cur_prof = class_of(char_hero_);
+        if (cur_prof) ImGui::PushStyleColor(ImGuiCol_Text, party_window::ProfessionColor(cur_prof));
+        const bool open = ImGui::BeginCombo("##char_choice", current);
+        if (cur_prof) ImGui::PopStyleColor();
+        if (open) {
+            const auto colored = [&](const char* label, bool sel, uint32_t prof) {
+                if (prof) ImGui::PushStyleColor(ImGuiCol_Text, party_window::ProfessionColor(prof));
+                const bool picked = ImGui::Selectable(label, sel);
+                if (prof) ImGui::PopStyleColor();
+                return picked;
+            };
+            if (colored(me.c_str(), char_hero_ == 0, class_of(0))) SetCharacterChoice(0);
             for (const auto& h : party_heroes_) {
                 ImGui::PushID(static_cast<int>(h.hero_id));
-                if (ImGui::Selectable(build_loader::HeroName(h.hero_id), char_hero_ == h.hero_id)) SetCharacterChoice(h.hero_id);
+                if (colored(build_loader::HeroName(h.hero_id), char_hero_ == h.hero_id, class_of(h.hero_id))) SetCharacterChoice(h.hero_id);
                 ImGui::PopID();
             }
             if (party_heroes_.empty()) ImGui::TextDisabled(TR("No heroes in your party"));

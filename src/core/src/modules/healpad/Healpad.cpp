@@ -20,6 +20,7 @@
 #include <gwr/ui/Widgets.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
 #include <algorithm>
@@ -141,10 +142,14 @@ public:
             return;
         }
         const auto& layout = party::Bars();
-        if (!layout) return;  // party window hidden or loading screen
+        const auto extra = party::ExtraBars();  // the Companions window's rows
+        if (!layout && !extra) return;  // party window hidden or loading screen
         const float s = sdk::Scale();
-        DrawToggle(&shown_, *layout, s);
-        if (shown_) DrawGrid(*layout, s);
+        DrawToggle(&shown_, layout ? *layout : *extra, s);
+        if (shown_) {
+            if (layout) DrawGrid(*layout, s, "##healpad_grid");
+            if (extra) DrawGrid(*extra, s, "##healpad_grid_companions", true);
+        }
     }
 
     void __cdecl DrawSettings() override
@@ -300,7 +305,7 @@ private:
 
     // ------------------------------------------------------------------ grid
 
-    void DrawGrid(const party::Layout& layout, float s)
+    void DrawGrid(const party::Layout& layout, float s, const char* window_id, bool raise = false)
     {
         const auto& g = settings_.grid;
         const auto& a = layout.area;
@@ -309,10 +314,12 @@ private:
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(4, 4));
-        ImGui::Begin("##healpad_grid", nullptr,
+        ImGui::Begin(window_id, nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
         ImGui::PopStyleVar(3);
+        // The Companions window must not cover its own grid.
+        if (raise) ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 
         ImGui::InvisibleButton("##grid", ImVec2(a.w, a.h));
         std::vector<L::BarRect> rects;

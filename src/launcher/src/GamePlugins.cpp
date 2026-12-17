@@ -1,5 +1,7 @@
 #include "GamePlugins.h"
 
+#include "MultiLaunch.h"
+
 #include <gwr/Json.h>
 #include <gwr/Log.h>
 #include <gwr/Paths.h>
@@ -420,6 +422,13 @@ InjectResult LaunchGameWithPlugins(const std::filesystem::path& gw_exe, const Pr
     }
 
     std::vector<std::string> failed;
+    if (profile.launcher.multi_launch) {
+        std::string error;
+        if (!ApplyMulticlientPatch(pi.hProcess, error)) {
+            log::Warn("multilaunch patch failed: {}", error);
+            failed.push_back(TR("multilaunch patch failed: ") + error);
+        }
+    }
     int loaded = 0;
     auto load = [&](const std::filesystem::path& dll) {
         const auto r = InjectInto(pi.hProcess, dll);

@@ -17,6 +17,12 @@ struct DungeonFinderSettings {
     bool post_alliance = true;
     bool post_guild = false;
     bool close_on_click = false;
+    bool show_party_search = true;   // live list of the game's party search
+    bool party_only_matching = false; // list only searches whose message names a dungeon / Zaishen quest on screen
+    bool party_hm_only = false;
+    int party_type = -1;             // -1 all, else GW::PartySearchType
+    std::string party_search_text;   // advertisement of our own party
+    std::string whisper = "Hi, I would like to join your party!";
     std::string message = std::string(kDefaultTemplate);
 };
 

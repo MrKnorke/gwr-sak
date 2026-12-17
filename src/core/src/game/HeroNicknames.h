@@ -16,6 +16,13 @@ void Set(uint32_t hero_id, const std::string& nickname);  // empty removes it
 std::map<std::string, std::string> All();
 void Replace(const std::map<std::string, std::string>& all);
 
+// Character names of mercenaries seen in the party (hero id -> name), persisted by HeroBoard so
+// the real names are known in outposts too.
+std::string SeenName(uint32_t hero_id);
+void SetSeenName(uint32_t hero_id, const std::string& name);
+std::map<std::string, std::string> AllSeen();
+void ReplaceSeen(const std::map<std::string, std::string>& all);
+
 // Grows with every change; lets HeroBoard notice changes made elsewhere and save them.
 uint32_t Version();
 

@@ -165,3 +165,117 @@ TEST_CASE("Names are sanitized and paths stay inside the template folder")
     CHECK_FALSE(IsInside(dir.path, dir.path / ".." / "other"));
     CHECK(IsInside(dir.path, dir.path / "New" / "x.txt"));
 }
+
+TEST_CASE("Hero teams are saved next to the builds and found again")
+{
+    TempDir dir;
+    Library lib;
+    lib.Scan(dir.path);
+    HeroTeam team;
+    team.name = "Mein Team";
+    team.mode = 2;
+    team.members = {{6, kParagonCode, 0}, {2, "", 2}};
+    REQUIRE(lib.SaveHeroTeam(dir.path, "", team).ok);
+    REQUIRE(lib.Tree().hero_teams.size() == 1);
+    const auto& saved = lib.Tree().hero_teams[0];
+    CHECK(saved.file == "Mein Team.gwrhero");
+    CHECK(saved.mode == 2);
+    REQUIRE(saved.members.size() == 2);
+    CHECK(saved.members[0].hero_id == 6);
+    CHECK(saved.members[0].code == kParagonCode);
+    CHECK(saved.members[1].behavior == 2);
+    CHECK(CountBuilds(lib.Tree()) == 1);
+
+    // Renaming the team renames the file; a hero team needs 1 to 7 heroes.
+    team.name = "Anders";
+    REQUIRE(lib.SaveHeroTeam(dir.path, saved.file, team).ok);
+    REQUIRE(lib.Tree().hero_teams.size() == 1);
+    CHECK(lib.Tree().hero_teams[0].file == "Anders.gwrhero");
+    HeroTeam none = team;
+    none.members.clear();
+    CHECK_FALSE(lib.SaveHeroTeam(dir.path, "Anders.gwrhero", none).ok);
+    HeroTeam many = team;
+    many.members.assign(8, HeroMember{});
+    CHECK_FALSE(lib.SaveHeroTeam(dir.path, "Anders.gwrhero", many).ok);
+
+    REQUIRE(lib.DeleteBuild(dir.path, "Anders.gwrhero").ok);
+    CHECK(lib.Tree().hero_teams.empty());
+}
+
+TEST_CASE("Hero teams follow the kind and profession filters and the hero names")
+{
+    HeroTeam team;
+    team.name = "Heiler";
+    team.members = {{3, kParagonCode, 1}};
+    const HeroNames names = [](uint32_t id) -> std::string_view { return id == 3 ? "tahlkora" : "?"; };
+
+    Filter f;
+    CHECK(MatchesHeroTeam(team, f, {}, names));
+    f.kinds = kKindBuild | kKindTeam;
+    CHECK_FALSE(MatchesHeroTeam(team, f, {}, names));
+    f.kinds = kKindHeroTeam;
+    f.text = "tahlk";
+    CHECK(MatchesHeroTeam(team, f, {}, names));
+    f.text = "koss";
+    CHECK_FALSE(MatchesHeroTeam(team, f, {}, names));
+    f.text.clear();
+    f.main_mask = 1u << 9;  // Paragon
+    CHECK(MatchesHeroTeam(team, f, {}, names));
+    f.main_mask = 1u << 1;  // Warrior
+    CHECK_FALSE(MatchesHeroTeam(team, f, {}, names));
+    f.main_mask = 0;
+    f.flags = kPvE;  // tags do not exist on hero teams
+    CHECK_FALSE(MatchesHeroTeam(team, f, {}, names));
+}
+
+TEST_CASE("Heroes are assigned by primary profession, the rest take free heroes")
+{
+    // hero 1 Mesmer(5), 2 Warrior(1), 3 Monk(3), 4 Warrior(1)
+    const HeroPrimary primary = [](uint32_t id) { return id == 1 ? 5 : id == 2 ? 1 : id == 3 ? 3 : id == 4 ? 1 : 0; };
+    const std::vector<uint32_t> candidates = {1, 2, 3, 4};
+
+    // Necromancer first: nobody matches, but it must not take the Monk the Monk build needs.
+    auto r = AssignHeroes({4, 3, 1, 1}, {}, candidates, primary);
+    CHECK(r[1] == 3);
+    CHECK(r[2] == 2);
+    CHECK(r[3] == 4);
+    CHECK(r[0] == 1);
+
+    // Heroes already in the team are skipped; with no hero left the result is 0.
+    r = AssignHeroes({1, 1}, {2}, {2, 4}, primary);
+    CHECK(r[0] == 4);
+    CHECK(r[1] == 0);
+
+    // Without profession info heroes are simply taken in order.
+    r = AssignHeroes({9, 9}, {}, candidates, {});
+    CHECK(r[0] == 1);
+    CHECK(r[1] == 2);
+}
+
+TEST_CASE("Profession filter finds team builds in the team view")
+{
+    TeamBuild team;
+    team.name = "T";
+    team.members = {{"a", kParagonCode}};
+    Filter f;
+    f.kinds = kKindTeam;  // the view only shows team builds
+    f.main_mask = 1u << 9;
+    CHECK(MatchesTeam(team, f));
+    f.main_mask = 1u << 1;
+    CHECK_FALSE(MatchesTeam(team, f));
+}
+
+TEST_CASE("Team build members keep their pcons in the file")
+{
+    TempDir dir;
+    Library lib;
+    lib.Scan(dir.path);
+    TeamBuild team;
+    team.name = "Mit Pcons";
+    team.members = {{"a", kParagonCode, {"cons", "grail"}}, {"b", kParagonCode, {}}};
+    REQUIRE(lib.SaveTeam(dir.path, "", team).ok);
+    const auto& saved = lib.Tree().teams.at(0);
+    REQUIRE(saved.members.size() == 2);
+    CHECK(saved.members[0].pcons == std::vector<std::string>{"cons", "grail"});
+    CHECK(saved.members[1].pcons.empty());
+}

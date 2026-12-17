@@ -1,11 +1,13 @@
 // Action bars: as many small bars as you like, each with 1-8 slots. A slot holds a mini, a pcon,
-// a summoning item, any usable item, a piece of equipment, or a shortcut from the Hotkeys module.
+// a summoning item, any usable item, a piece of equipment, a shortcut from the Hotkeys module, or a hero skill.
 // Click a slot to use it, right-click to change it.
 #include "BuiltinModules.h"
 #include "HotkeysApi.h"
 #include "PconsApi.h"
 #include "game/GameText.h"
+#include "game/BuildLoader.h"
 #include "game/GwDat.h"
+#include "game/SkillIcons.h"
 
 #include <gwr/sdk/ModuleBase.h>
 #include <gwr/TextUtil.h>
@@ -15,14 +17,18 @@
 
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/GameEntities/Agent.h>
+#include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Item.h>
+#include <GWCA/GameEntities/Party.h>
 #include <GWCA/GameEntities/Skill.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/GameThreadMgr.h>
 #include <GWCA/Managers/ItemMgr.h>
 #include <GWCA/Managers/MapMgr.h>
+#include <GWCA/Managers/PartyMgr.h>
 #include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
+#include <GWCA/Managers/UIMgr.h>
 
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -40,7 +46,9 @@ inline namespace actionbar_impl {
 
 constexpr size_t kMaxSlots = 8;
 
-enum class SlotKind : int { Empty = 0, Item = 1, Pcon = 2, Hotkey = 3 };
+enum class SlotKind : int { Empty = 0, Item = 1, Pcon = 2, Hotkey = 3, HeroSkill = 4 };
+// How a hero skill slot aims: at your current target, at yourself, or at the called (team) target.
+enum class HeroCast : int { Normal = 0, Self = 1, TeamTarget = 2 };
 
 struct Slot {
     int kind = 0;                  // SlotKind
@@ -50,6 +58,9 @@ struct Slot {
     std::vector<uint32_t> mods;    // Item: modifiers, tell items of one model apart (equipment)
     std::string ref;               // Pcon: pcon id; Hotkey: the hotkey's description
     int index = 0;                 // Hotkey: position in the hotkey list when it was chosen
+    uint32_t hero_id = 0;          // HeroSkill: which hero (GW hero id)
+    uint32_t skill_id = 0;         // HeroSkill: the skill
+    int cast = 0;                  // HeroSkill: HeroCast
 };
 
 struct Bar {
@@ -59,6 +70,7 @@ struct Bar {
     bool visible = true;
     bool vertical = false;
     bool locked = false;           // right-click no longer changes the slots
+    bool lock_position = false;    // bar cannot be moved and shows no layout frame
     int size = 44;                 // slot size in pixels at 100% UI scale
     std::vector<Slot> items;       // default slots, copied for a character seen for the first time
     std::map<std::string, std::vector<Slot>> items_by_character;  // each character's own slots, kMaxSlots long
@@ -151,6 +163,7 @@ public:
             Scan();
         }
         TickEquip();
+        TickRestoreTarget();
     }
 
     void __cdecl Draw(bool* visible) override
@@ -192,6 +205,8 @@ public:
                 ImGui::SameLine();
                 changed |= ImGui::Checkbox(TR("Lock slots"), &bar.locked);
                 ui::HelpTooltip(TR("Locked bars cannot be changed by a right-click in game, only here."));
+                changed |= ImGui::Checkbox(TR("Lock position"), &bar.lock_position);
+                ui::HelpTooltip(TR("A bar with a locked position cannot be moved and shows no frame in layout mode."));
                 EnsureSlots(bar);
                 for (size_t i = 0; i < static_cast<size_t>(bar.slots); ++i) {
                     ImGui::PushID(static_cast<int>(i));
@@ -298,6 +313,11 @@ private:
         case SlotKind::Item: return slot.name.empty() ? std::string(TR("(item)")) : slot.name;
         case SlotKind::Pcon: return TR("Pcon: ") + slot.name;
         case SlotKind::Hotkey: return TR("Shortcut: ") + slot.ref;
+        case SlotKind::HeroSkill: {
+            const char* how = slot.cast == static_cast<int>(HeroCast::Self) ? TR("on yourself")
+                              : slot.cast == static_cast<int>(HeroCast::TeamTarget) ? TR("on the team target") : TR("on your target");
+            return std::format("{}: {} ({})", build_loader::HeroName(slot.hero_id), slot.name, how);
+        }
         default: return TR("(empty)");
         }
     }
@@ -338,8 +358,85 @@ private:
             }
             hotkeys_api::Run(static_cast<size_t>(std::max(slot.index, 0)), slot.ref);
             break;
+        case SlotKind::HeroSkill: CastHeroSkill(slot); break;
         default: break;
         }
+    }
+
+    // The hero's number (1-7) among your own heroes and the skill's position on its bar.
+    struct HeroSkillRef {
+        int number = 0;
+        int position = -1;
+        const GW::SkillbarSkill* skill = nullptr;
+        const GW::Skillbar* bar = nullptr;
+    };
+
+    static std::vector<std::pair<uint32_t, uint32_t>> MyHeroes()  // hero id, agent id
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> out;
+        const GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo();
+        if (!party) return out;
+        const uint32_t me = static_cast<uint32_t>(GW::PlayerMgr::GetPlayerNumber());
+        for (const auto& h : party->heroes) {
+            if (h.owner_player_id == me) out.emplace_back(static_cast<uint32_t>(h.hero_id), h.agent_id);
+        }
+        return out;
+    }
+
+    static HeroSkillRef FindHeroSkill(const Slot& slot)
+    {
+        HeroSkillRef ref;
+        const auto heroes = MyHeroes();
+        for (size_t n = 0; n < heroes.size(); ++n) {
+            if (heroes[n].first != slot.hero_id) continue;
+            const GW::Skillbar* bar = GW::SkillbarMgr::GetSkillbar(heroes[n].second);
+            if (!bar || !bar->IsValid()) return ref;
+            for (int i = 0; i < 8; ++i) {
+                if (static_cast<uint32_t>(bar->skills[i].skill_id) != slot.skill_id) continue;
+                ref.number = static_cast<int>(n) + 1;
+                ref.position = i;
+                ref.skill = &bar->skills[i];
+                ref.bar = bar;
+                return ref;
+            }
+            return ref;
+        }
+        return ref;
+    }
+
+    // Aims (yourself / called target), presses the game's own hero skill key, and gives the old target back.
+    void CastHeroSkill(const Slot& slot)
+    {
+        const HeroSkillRef ref = FindHeroSkill(slot);
+        if (ref.number < 1 || ref.number > 7 || ref.position < 0) {
+            sdk::Toast(sdk::LogLevel::Warn, TRF("{} is not in your party", build_loader::HeroName(slot.hero_id)));
+            return;
+        }
+        const uint32_t h = static_cast<uint32_t>(ref.number - 1);
+        const uint32_t first = h < 3 ? GW::UI::ControlAction_Hero1Skill1 + h * 8 : GW::UI::ControlAction_Hero4Skill1 + (h - 3) * 8;
+        const uint32_t action = first + static_cast<uint32_t>(ref.position);
+        const int cast = slot.cast;
+        const uint32_t previous = GW::Agents::GetTargetId();
+        if (cast != static_cast<int>(HeroCast::Normal)) restore_target_ = {previous, std::chrono::steady_clock::now() + std::chrono::milliseconds(700)};
+        GW::GameThread::Enqueue([action, cast] {
+            if (cast == static_cast<int>(HeroCast::Self)) {
+                if (const auto* me = GW::Agents::GetControlledCharacter()) GW::Agents::ChangeTarget(me->agent_id);
+            }
+            else if (cast == static_cast<int>(HeroCast::TeamTarget)) {
+                GW::UI::Keypress(GW::UI::ControlAction_TargetPriorityTarget);
+            }
+            // The target change needs a frame to settle before the hero skill reads it.
+            GW::GameThread::Enqueue([action] { GW::UI::Keypress(static_cast<GW::UI::ControlAction>(action)); });
+        });
+    }
+
+    void TickRestoreTarget()
+    {
+        if (!restore_target_.first && restore_target_.second == std::chrono::steady_clock::time_point{}) return;
+        if (std::chrono::steady_clock::now() < restore_target_.second) return;
+        const uint32_t id = restore_target_.first;
+        restore_target_ = {};
+        if (id && id != GW::Agents::GetTargetId()) GW::GameThread::Enqueue([id] { GW::Agents::ChangeTarget(id); });
     }
 
     // Equipping fails while casting or attacking; keep trying for a few seconds.
@@ -447,6 +544,46 @@ private:
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem(TR("Hero skills"))) {
+                ui::TextSecondary(TR("A skill of one of your heroes. The hero casts it when you click the slot."));
+                bool mode_changed = false;
+                mode_changed |= ImGui::RadioButton(TR("Normal"), &pick_cast_, static_cast<int>(HeroCast::Normal));
+                ImGui::SameLine();
+                mode_changed |= ImGui::RadioButton(TR("On yourself"), &pick_cast_, static_cast<int>(HeroCast::Self));
+                ImGui::SameLine();
+                mode_changed |= ImGui::RadioButton(TR("On team target"), &pick_cast_, static_cast<int>(HeroCast::TeamTarget));
+                ui::HelpTooltip(TR("Normal: your current target. On yourself: targets you first. On team target: targets the called target first. Your old target comes back afterwards."));
+                if (mode_changed && slot.kind == static_cast<int>(SlotKind::HeroSkill)) {
+                    slot.cast = pick_cast_;
+                    changed = true;
+                }
+                const auto heroes = MyHeroes();
+                if (heroes.empty()) ui::TextSecondary(TR("You have no heroes in your party."));
+                ImGui::BeginChild("##heroskills", ImVec2(320 * sdk::Scale(), 220 * sdk::Scale()));
+                for (const auto& [hero_id, agent_id] : heroes) {
+                    const GW::Skillbar* bar = GW::SkillbarMgr::GetSkillbar(agent_id);
+                    if (!bar || !bar->IsValid()) continue;
+                    ImGui::SeparatorText(build_loader::HeroName(hero_id));
+                    for (int i = 0; i < 8; ++i) {
+                        const uint32_t id = static_cast<uint32_t>(bar->skills[i].skill_id);
+                        if (!id) continue;
+                        const std::string name = game_text::SkillName(id);
+                        const auto label = std::format("{}###{}_{}", name, hero_id, i);
+                        if (ImGui::Selectable(label.c_str())) {
+                            slot = Slot{};
+                            slot.kind = static_cast<int>(SlotKind::HeroSkill);
+                            slot.hero_id = hero_id;
+                            slot.skill_id = id;
+                            slot.cast = pick_cast_;
+                            slot.name = name;
+                            changed = true;
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
         ImGui::EndPopup();
@@ -459,7 +596,7 @@ private:
     {
         auto& bar = settings_.bars[b];
         EnsureSlots(bar);
-        const bool layout = sdk::LayoutMode();
+        const bool layout = sdk::LayoutMode() && !bar.lock_position;
         const float s = sdk::Scale();
         const float size = static_cast<float>(bar.size) * s;
         const float gap = 4.0f * s;
@@ -503,6 +640,7 @@ private:
         // State of the slot: lit when a pcon is on or the gear is worn, dimmed when the item is gone.
         bool lit = false, missing = false, backfilled = false;
         uint32_t count = 0;
+        uint32_t recharge = 0;
         switch (static_cast<SlotKind>(slot.kind)) {
         case SlotKind::Item: {
             const BagItem* item = FindItem(slot);
@@ -516,6 +654,12 @@ private:
             break;
         }
         case SlotKind::Pcon: lit = pcons_api::Available() && pcons_api::IsActive(slot.ref); break;
+        case SlotKind::HeroSkill: {
+            const HeroSkillRef ref = FindHeroSkill(slot);
+            missing = !ref.skill;
+            if (ref.skill) recharge = ref.skill->GetRecharge();
+            break;
+        }
         default: break;
         }
 
@@ -532,7 +676,23 @@ private:
             const ImU32 text_color = missing ? IM_COL32(150, 150, 150, 170) : IM_COL32(235, 235, 240, 255);
             const float wrap = size - 6.0f;
             const ImTextureID icon = slot.kind == static_cast<int>(SlotKind::Item) && slot.icon ? gw_dat::ItemIcon(slot.icon) : ImTextureID{};
-            if (icon) {
+            if (slot.kind == static_cast<int>(SlotKind::HeroSkill)) {
+                skill_icons::Draw(draw, slot.skill_id, ImVec2(p.x + 2, p.y + 2), ImVec2(q.x - 2, q.y - 2));
+                if (missing) draw->AddRectFilled(p, q, IM_COL32(0, 0, 0, 150), 4.0f);
+                if (recharge) {
+                    draw->AddRectFilled(p, q, IM_COL32(0, 0, 0, 150), 4.0f);
+                    const uint32_t secs = (recharge + 999u) / 1000u;
+                    const std::string cd = secs >= 60 ? std::format("{}m", (secs + 59) / 60) : std::to_string(secs);
+                    const ImVec2 ts = ImGui::CalcTextSize(cd.c_str());
+                    draw->AddText(ImVec2(p.x + (size - ts.x) * 0.5f, p.y + (size - ts.y) * 0.5f), IM_COL32_WHITE, cd.c_str());
+                }
+                // Corner mark: S = on yourself, T = on the team target.
+                if (slot.cast != static_cast<int>(HeroCast::Normal)) {
+                    const char* mark = slot.cast == static_cast<int>(HeroCast::Self) ? "S" : "T";
+                    draw->AddText(ImVec2(q.x - ImGui::CalcTextSize(mark).x - 3, p.y + 1), IM_COL32(255, 220, 120, 255), mark);
+                }
+            }
+            else if (icon) {
                 const float pad = 3.0f;
                 draw->AddImage(ImTextureRef(icon), ImVec2(p.x + pad, p.y + pad), ImVec2(q.x - pad, q.y - pad), ImVec2(0, 0), ImVec2(1, 1),
                                missing ? IM_COL32(255, 255, 255, 90) : IM_COL32_WHITE);
@@ -590,6 +750,8 @@ private:
     std::string character_;
     std::optional<PendingEquip> equip_;
     std::string filter_;
+    int pick_cast_ = 0;
+    std::pair<uint32_t, std::chrono::steady_clock::time_point> restore_target_{};
 };
 
 }

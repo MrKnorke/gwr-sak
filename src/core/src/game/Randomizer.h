@@ -1,6 +1,6 @@
 #pragma once
 // Random build roller of the build library: rolls a build for you or a hero (rules in
-// RandomizeLogic.h), equips a max damage weapon and loads the template.
+// RandomizeLogic.h), picks a weapon from the bags (equips it if wanted) and loads the template.
 #include <memory>
 #include <optional>
 #include <string>

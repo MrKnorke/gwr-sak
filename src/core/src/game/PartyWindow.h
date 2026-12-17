@@ -6,6 +6,10 @@
 #include <optional>
 #include <vector>
 
+namespace GW::UI {
+struct Frame;
+}
+
 // Screen positions of the party window's health bars (port of GWToolbox++
 // SnapsToPartyWindow, MIT). Cached and refreshed every 250 ms.
 namespace gwr::core::party_window {
@@ -31,6 +35,10 @@ struct Layout {
 };
 
 const std::optional<Layout>& Get();
+
+// The health bar container (children: 0 players, 1 henchmen, 3 pets, 4 allies), or null while the
+// party window is hidden. `party_out` receives the "Party" frame.
+GW::UI::Frame* HealthBarsFrame(GW::UI::Frame** party_out = nullptr);
 
 // Profession accent colors (None, W, R, Mo, N, Me, E, A, Rt, P, D).
 ImU32 ProfessionColor(uint32_t profession);

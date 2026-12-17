@@ -28,7 +28,8 @@ void TopBar::Draw(ModuleManager& modules, bool open)
 
     std::scoped_lock lock(modules.Mutex());
     auto& profile = modules.GetProfile();
-    const auto bar = profile.BarModules(modules.Catalog());
+    auto bar = profile.BarModules(modules.Catalog());
+    std::erase_if(bar, [](const ModuleInfo* m) { return m->pre_searing_only && !game::InPreSearing(); });
 
     const float scale = ImGui::GetFontSize() / ui::kFontSize;
     const float icon = 40.0f * scale;

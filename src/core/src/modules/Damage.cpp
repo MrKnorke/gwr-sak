@@ -363,6 +363,8 @@ struct Entry {
     uint64_t healing = 0;
     uint64_t degen = 0; // part of damage dealt through health degeneration
     uint64_t regen = 0; // part of healing done through health regeneration
+    std::map<uint32_t, uint64_t> degen_by; // skill -> part of `degen`
+    std::map<uint32_t, uint64_t> regen_by; // skill -> part of `regen`
     double prevented = 0; // damage kept off allies (estimated)
     std::map<uint32_t, double> prevented_by; // skill -> part of `prevented`
     uint32_t condi_removed = 0;
@@ -381,12 +383,19 @@ struct Entry {
         healing += o.healing;
         degen += o.degen;
         regen += o.regen;
+        AddPips(o);
         AddPrevented(o);
         condi_removed += o.condi_removed;
         hex_removed += o.hex_removed;
         interrupts += o.interrupts;
         recent_damage += o.recent_damage;
         recent_healing += o.recent_healing;
+    }
+
+    void AddPips(const Entry& o)
+    {
+        for (const auto& [skill, v] : o.degen_by) degen_by[skill] += v;
+        for (const auto& [skill, v] : o.regen_by) regen_by[skill] += v;
     }
 
     void AddPrevented(const Entry& o)
@@ -891,6 +900,7 @@ private:
             s.extra += e.damage;
             s.total.healing += e.healing;
             s.total.regen += e.regen;
+            s.total.AddPips(e);
             s.total.AddPrevented(e);
             s.total.condi_removed += e.condi_removed;
             s.total.hex_removed += e.hex_removed;
@@ -956,6 +966,20 @@ private:
         return n.empty() ? std::to_string(id) : n;
     }
 
+    // Skills behind a degeneration/regeneration total, biggest first, with their share of it.
+    static void PipBreakdown(const char* title, uint64_t total, const std::map<uint32_t, uint64_t>& by)
+    {
+        if (!total || by.empty()) return;
+        std::vector<std::pair<uint32_t, uint64_t>> list(by.begin(), by.end());
+        std::ranges::sort(list, [](const auto& a, const auto& b) { return a.second > b.second; });
+        ImGui::TextUnformatted(title);
+        for (const auto& [skill, v] : list) {
+            const auto& name = game_text::SkillName(skill);
+            ImGui::Text("   %s: %llu (%.0f%%)", name.empty() ? std::to_string(skill).c_str() : name.c_str(), static_cast<unsigned long long>(v),
+                        100.0 * static_cast<double>(v) / static_cast<double>(total));
+        }
+    }
+
     void Tooltip(uint32_t agent_id, const Stats& s, float combat_s) const
     {
         ImGui::BeginTooltip();
@@ -968,6 +992,9 @@ private:
         ImGui::Text(TR("Healing: %llu%s"), static_cast<unsigned long long>(Healing(e)), settings_.prevented_as_healing && Prevented(e) ? TR(" incl. prevented") : "");
         if (e.degen || e.regen) {
             ImGui::Text(TR("Through degeneration: %llu dmg   regeneration: %llu heal"), static_cast<unsigned long long>(e.degen), static_cast<unsigned long long>(e.regen));
+            if (e.degen && combat_s > 0) ImGui::Text(TR("Condition/degen DPS: %.0f/s"), e.degen / combat_s);
+            PipBreakdown(TR("Degeneration by skill:"), e.degen, e.degen_by);
+            PipBreakdown(TR("Regeneration by skill:"), e.regen, e.regen_by);
         }
         if (Prevented(e)) {
             ImGui::Text(TR("Prevented damage (estimated): %llu"), static_cast<unsigned long long>(Prevented(e)));
@@ -1210,10 +1237,12 @@ private:
             auto& entry = Touch(e.caster, Living(e.caster));
             if (target.regen) {
                 entry.regen += whole;
+                entry.regen_by[e.skill] += whole;
                 CreditHealing(entry, whole, now);
             }
             else {
                 entry.degen += whole;
+                entry.degen_by[e.skill] += whole;
                 CreditDamage(entry, whole, now);
             }
         }

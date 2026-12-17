@@ -1,15 +1,21 @@
 #include "BuildLoader.h"
 #include "HeroNicknames.h"
+#include "GameText.h"
+#include <map>
+#include <string>
 
 #include <gwr/sdk/ModuleBase.h>
+#include <gwr/TextUtil.h>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Hero.h>
 #include <GWCA/GameEntities/Party.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
 #include <GWCA/Managers/PartyMgr.h>
+#include <GWCA/Managers/PlayerMgr.h>
 #include <GWCA/Managers/SkillbarMgr.h>
 
 #include "../modules/BuildLibraryLogic.h"
@@ -145,7 +151,53 @@ const char* HeroName(uint32_t hero_id)
         "Livia",           "Hayda",       "Kahmu",          "Gwen",           "Xandra",             "Vekk",        "Ogden",
         "Mercenary 1",     "Mercenary 2", "Mercenary 3",    "Mercenary 4",    "Mercenary 5",        "Mercenary 6", "Mercenary 7",
         "Mercenary 8",     "Miku",        "Zei Ri",         "Devona",         "Ghost of Althea"};
-    return hero_id < names.size() ? names[hero_id] : "?";
+    if (hero_id >= names.size()) return "?";
+    // Mercenaries carry the name of their character: take it from the party agent while the
+    // mercenary is in the party and remember it afterwards.
+    if (hero_id >= 28 && hero_id <= 35) {
+        static std::map<uint32_t, std::string> cache;
+        if (const GW::PartyInfo* party = GW::PartyMgr::GetPartyInfo()) {
+            const uint32_t me = static_cast<uint32_t>(GW::PlayerMgr::GetPlayerNumber());
+            for (const auto& h : party->heroes) {
+                if (h.owner_player_id != me || static_cast<uint32_t>(h.hero_id) != hero_id) continue;
+                const std::string& n = game_text::AgentName(h.agent_id);
+                if (!n.empty()) {
+                    auto& slot = cache[hero_id];
+                    if (slot != n) slot = n;
+                    hero_nicknames::SetSeenName(hero_id, n);
+                }
+                break;
+            }
+        }
+        // Not in the party: the account's hero list carries each mercenary's character name too
+        // (HeroInfo::name), so the name is known without ever adding the mercenary.
+        if (const auto* world = GW::GetWorldContext(); world && world->hero_info.valid()) {
+            for (const auto& h : world->hero_info) {
+                if (static_cast<uint32_t>(h.hero_id) != hero_id) continue;
+                std::wstring w;
+                bool plain = true;
+                for (const wchar_t c : h.name) {
+                    if (!c) break;
+                    if (c < 0x20 || c > 0x17F) {  // encoded game text, not a plain name
+                        plain = false;
+                        break;
+                    }
+                    w.push_back(c);
+                }
+                if (plain && !w.empty()) {
+                    std::string n = text::Narrow(w);
+                    auto& slot = cache[hero_id];
+                    if (slot != n) slot = n;
+                    hero_nicknames::SetSeenName(hero_id, n);
+                }
+                break;
+            }
+        }
+        if (const auto it = cache.find(hero_id); it != cache.end()) return it->second.c_str();
+        // Not in the party this session: use the name saved from an earlier one.
+        if (std::string saved = hero_nicknames::SeenName(hero_id); !saved.empty()) return (cache[hero_id] = std::move(saved)).c_str();
+    }
+    return names[hero_id];
 }
 
 std::vector<uint32_t> SelectableHeroes()

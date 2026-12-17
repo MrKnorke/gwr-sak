@@ -157,6 +157,7 @@ public:
         std::vector<int> candidates;
         auto consider = [&](int attribute) {
             if (weapon && IsWeaponAttribute(attribute)) return;  // at most one weapon attribute
+            if (weapon && attribute == weapon->attribute) return;  // already set from the weapon (e.g. Energy Storage on a staff)
             if (NeedsSkill(attribute, b) && !HasSkill(attribute, b)) return;
             if (attribute == BeastMastery && !PetSkill()) return;
             candidates.push_back(attribute);
@@ -197,6 +198,22 @@ public:
             if (!fitting.empty()) ranks = *Pick(fitting, rng_);
         }
         if (ranks.empty()) return {};
+        // A secondary always gets at least one of its attributes (the weapon's may be one).
+        if (b.secondary && !(weapon && AttributeProfession(weapon->attribute) == b.secondary)) {
+            const auto of_secondary = [&](int a) { return AttributeProfession(a) == b.secondary; };
+            const size_t used = ranks.size() - (weapon ? 1 : 0);
+            if (used == 0) return {};
+            if (std::none_of(candidates.begin(), candidates.begin() + used, of_secondary)) {
+                // Swap one in for the last attribute, unless the elite or the energy skill needs that one.
+                const auto it = std::find_if(candidates.begin() + used, candidates.end(), of_secondary);
+                if (it == candidates.end()) return {};
+                const int last = candidates[used - 1];
+                for (const Skill* s : {elite_skill, energy_skill}) {
+                    if (s && s->attribute == last) return {};
+                }
+                std::iter_swap(candidates.begin() + (used - 1), it);
+            }
+        }
         std::shuffle(ranks.begin(), ranks.end(), rng_);
         if (weapon) {
             // The weapon attribute gets one of the ranks that meets the requirement.
@@ -314,20 +331,24 @@ public:
         return b;
     }
 
-    // One roll over the ten professions, 10% each: rolling the primary means no secondary
-    // (0). Professions the character has not unlocked are left out of the roll.
+    // 10% no secondary (0), otherwise one of the unlocked professions, all equally likely.
+    // Only professions with a skill for one of their attributes take part, because a
+    // secondary always gets at least one of its attributes.
     int RandomSecondary()
     {
-        std::vector<int> options{0};
+        // Only the secondary can bring the elite (no secondary can't).
+        const bool elite_from_secondary = has_elites_ && !primary_has_elite_;
+        std::vector<int> options;
         for (int p = kWarrior; p <= kDervish; ++p) {
-            if (p != in_.primary && Unlocked(in_.unlocked_professions, p)) options.push_back(p);
+            if (p == in_.primary || !Unlocked(in_.unlocked_professions, p) || !SecondaryAttribute(p)) continue;
+            if (elite_from_secondary && std::none_of(in_.skills.begin(), in_.skills.end(), [&](const Skill& s) {
+                    return s.elite && Allowed(s) && s.profession == p;
+                })) {
+                continue;
+            }
+            options.push_back(p);
         }
-        if (has_elites_ && !primary_has_elite_) {
-            // Only the secondary can bring the elite (no secondary can't).
-            std::erase_if(options, [&](int p) {
-                return std::none_of(in_.skills.begin(), in_.skills.end(), [&](const Skill& s) { return s.elite && Allowed(s) && s.profession == p; });
-            });
-        }
+        if (!elite_from_secondary && (options.empty() || RandomInt(1, 10, rng_) == 1)) return 0;
         if (options.empty()) return in_.current_secondary != in_.primary ? in_.current_secondary : 0;
         return Pick(options, rng_);
     }
@@ -369,6 +390,21 @@ private:
     // Beast Mastery skills need the pet skill on the bar.
     bool NeedsPet(const Skill& s) const { return s.attribute == BeastMastery && s.skill_id != in_.pet_skill; }
     bool Allowed(const Skill& s) const { return !NeedsPet(s) || PetSkill(); }
+
+    // Whether a build with this secondary can invest in one of its attributes: they all need
+    // a skill of that profession on the bar.
+    bool SecondaryAttribute(int profession) const
+    {
+        for (const int a : ProfessionAttributes(profession, false)) {
+            if (a == BeastMastery && !PetSkill()) continue;
+            if (std::any_of(in_.skills.begin(), in_.skills.end(), [&](const Skill& s) {
+                    return Allowed(s) && s.attribute == a && s.profession == profession;
+                })) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     bool HasSkill(int attribute, const Build& b) const
     {
@@ -528,25 +564,41 @@ std::string TemplateCode(const Build& build)
 Build Roll(const Input& input, std::mt19937& rng)
 {
     Roller roller(input, rng);
-    std::vector<const Weapon*> preferred, others;
-    for (const auto& w : input.weapons) (w.preferred ? preferred : others).push_back(&w);
-    std::shuffle(preferred.begin(), preferred.end(), rng);
-    std::shuffle(others.begin(), others.end(), rng);
+    // One group per tier (max damage, then gold, purple, blue, white); within a tier the
+    // preferred ones (green and gold max damage weapons) first.
+    int last_tier = 0;
+    for (const auto& w : input.weapons) last_tier = std::max(last_tier, std::clamp(w.tier, 0, kWeaponTierWhite));
+    std::vector<std::vector<const Weapon*>> groups;
+    for (int tier = 0; tier <= last_tier; ++tier) {
+        for (const bool pref : {true, false}) {
+            std::vector<const Weapon*> group;
+            for (const auto& w : input.weapons) {
+                if (std::clamp(w.tier, 0, kWeaponTierWhite) == tier && w.preferred == pref) group.push_back(&w);
+            }
+            std::shuffle(group.begin(), group.end(), rng);
+            if (!group.empty()) groups.push_back(std::move(group));
+        }
+    }
     // The secondary is rolled once, so that the other rules (energy skills, weapons, ...) do
     // not skew the 10% per profession; a weapon of another profession still sets its own.
-    // Only when nothing fits with it, every attempt rolls a new one.
-    for (const int secondary : {roller.RandomSecondary(), kRollSecondary}) {
-        // Green and gold weapons first; within a group, builds with an energy and an
-        // adrenaline skill (Warrior, Paragon) first.
-        for (const auto* group : {&preferred, &others}) {
+    // Only when nothing fits with it, every attempt rolls a new one. Weapon preference comes
+    // first: a better weapon group with a newly rolled secondary beats a worse one with the
+    // first roll.
+    const int rolled = roller.RandomSecondary();
+    // Best group first; within a group, builds with an energy and an adrenaline skill
+    // (Warrior, Paragon) first.
+    for (const auto& group : groups) {
+        for (const int secondary : {rolled, kRollSecondary}) {
             for (const bool strict : {true, false}) {
-                for (const Weapon* w : *group) {
+                for (const Weapon* w : group) {
                     for (int i = 0; i < kAttemptsPerWeapon; ++i) {
                         if (auto b = roller.Try(w, strict, secondary); b.ok) return b;
                     }
                 }
             }
         }
+    }
+    for (const int secondary : {rolled, kRollSecondary}) {
         for (const bool strict : {true, false}) {
             for (int i = 0; i < kAttemptsPerWeapon; ++i) {
                 if (auto b = roller.Try(nullptr, strict, secondary); b.ok) return b;

@@ -89,6 +89,20 @@ public:
         }
     }
 
+    // Skills this agent has used so far this run, in order of first use (at most 8; the game does not send
+    // other players' skill bars, so this is all there is to show for them).
+    std::vector<uint32_t> UsedSkills(uint32_t agent_id)
+    {
+        std::vector<uint32_t> out;
+        std::scoped_lock lock(mutex_);
+        if (const auto* m = stats_.ByAgent(agent_id)) {
+            for (const auto& s : m->skills) {
+                if (s.count && out.size() < 8) out.push_back(s.skill_id);
+            }
+        }
+        return out;
+    }
+
     // Body of the HeroBoard window while the group statistics are shown.
     void DrawContent()
     {

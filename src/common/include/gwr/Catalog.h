@@ -28,6 +28,8 @@ struct ModuleInfo {
     bool default_enabled = false;
     // Sends actions to the game (skills, targets, keys); switched off in PvP like GWToolbox.
     bool gameplay = false;
+    // Only active (and shown in the Ctrl+F12 bar) while the character is in pre-Searing Ascalon.
+    bool pre_searing_only = false;
     std::filesystem::path dll;  // plugins only, absolute
     // GW Launcher plugin (texture mod / dll) that the launcher loads when it starts Gw.exe.
     // Not part of the in-game catalog: no bar icon, no visibility, toggled in the launcher only.

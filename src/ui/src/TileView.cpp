@@ -39,17 +39,17 @@ std::string_view GroupOf(const ModuleInfo& m)
     if (!m.builtin || m.game_mod || m.category == Category::Plugin) return "system";
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 19> kGroups = {{
         {"social_network", "chat"},     {"trade", "chat"},              {"chat_commands", "chat"},
-        {"travel", "party"},            {"hero_board", "party"},
+        {"travel", "party"},            {"hero_board", "party"},  {"hero_flags", "party"},
         {"bonds", "party"},             {"damage", "party"},            {"skill_monitor", "party"},
         {"party_window_compact", "party"},
-        {"inventory_manager", "inventory"}, {"market", "inventory"},    {"loot_beacons", "inventory"}, {"item_collector", "inventory"},
-        {"builds", "builds"},           {"build_library", "builds"},    {"hero_builds", "builds"},
+        {"inventory_manager", "inventory"}, {"market", "inventory"},    {"loot_beacons", "inventory"}, {"item_collector", "inventory"}, {"mat_sell", "inventory"},
+        {"build_library", "builds"},
         {"ui_storage", "system"},       {"latency", "system"},
     }};
     for (const auto& [id, group] : kGroups) {
         if (m.id == id) return group;
     }
-    if (m.id == "server_info" || m.id == "info" || m.id == "texture_recorder") return "system";
+    if (m.id == "info" || m.id == "texture_recorder" || m.id == "launcher") return "system";
     return "overlay";
 }
 

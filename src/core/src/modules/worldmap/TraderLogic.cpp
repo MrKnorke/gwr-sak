@@ -39,7 +39,8 @@ Kind Classify(std::string_view english_name)
     if (has("xunlai agent")) return Kind::XunlaiAgent;
     if (has("weaponsmith")) return Kind::Weaponsmith;
     if (has("armorer")) return Kind::Armorer;
-    if (has("skill trainer")) return Kind::SkillTrainer;
+    // The game names them "Zytka [Skills]" (German "[Fertigkeitstrainer]"), not "Skill Trainer".
+    if (has("skill trainer") || has("[skills]")) return Kind::SkillTrainer;
     if (has("merchant")) return Kind::Merchant;
     return Kind::None;
 }

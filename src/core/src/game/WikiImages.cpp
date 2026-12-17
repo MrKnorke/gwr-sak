@@ -81,7 +81,9 @@ void WorkerLoop()
         Decoded d;
         d.name = name;
         // Special:FilePath redirects to the file itself.
-        const auto response = http::Get(text::Widen("https://wiki.guildwars.com/wiki/Special:FilePath/" + http::UrlEncode(name, '_')));
+        // A name that is a full URL (the Launcher's event pictures) is fetched as it is.
+        const std::string url = name.starts_with("https://") ? name : "https://wiki.guildwars.com/wiki/Special:FilePath/" + http::UrlEncode(name, '_');
+        const auto response = http::Get(text::Widen(url));
         d.ok = wic && response.ok && DecodeImage(wic.Get(), response.body, d);
         std::scoped_lock lock(g_mutex);
         g_done.push_back(std::move(d));

@@ -21,6 +21,6 @@ void TravelToMap(uint32_t map_id);
 // GWToolbox's quest double click: to the outpost nearest to where a quest in your log takes
 // place. Only from an outpost, and only while the Travel module's setting allows it. Returns
 // whether it set off (a target was found), so a caller may close its window.
-bool TravelToQuest(uint32_t quest_id);
+bool TravelToQuest(uint32_t quest_id, uint32_t fallback_map = 0);
 
 }

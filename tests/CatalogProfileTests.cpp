@@ -39,7 +39,8 @@ TEST_CASE("search matches name, tags and category, ignoring case")
     REQUIRE(clock != modules.end());
     CHECK(gwr::MatchesSearch(*clock, "CLO"));
     CHECK(gwr::MatchesSearch(*clock, "uhr"));
-    CHECK(gwr::MatchesSearch(*clock, "widget"));
+    CHECK(gwr::MatchesSearch(*clock, "window"));
+    CHECK(gwr::MatchesSearch(*clock, "alarm"));
     CHECK(gwr::MatchesSearch(*clock, ""));
     CHECK_FALSE(gwr::MatchesSearch(*clock, "healpad"));
 }
@@ -96,14 +97,39 @@ TEST_CASE("bar shows enabled modules grouped by category, then by name")
     const auto& catalog = gwr::BuiltinModules();
     gwr::Profile p;
     for (const auto& m : catalog) p.StateFor(m).enabled = false;
-    for (const char* id : {"chat_commands", "market", "notes", "easy_quest", "clock", "stopwatch"}) p.modules[id].enabled = true;
-    p.modules["stopwatch"].in_bar = false;
+    for (const char* id : {"chat_commands", "market", "notes", "easy_quest", "clock", "instance_timer"}) p.modules[id].enabled = true;
+    p.modules["instance_timer"].in_bar = false;
 
     const auto bar = p.BarModules(catalog);
     REQUIRE(bar.size() == 5);
-    CHECK(bar[0]->id == "clock");          // Widget
+    CHECK(bar[0]->id == "clock");          // Window "Clock"
     CHECK(bar[1]->id == "easy_quest");     // Window "easyQuest": case-insensitive, before "Market"
     CHECK(bar[2]->id == "market");         // Window: "Market" before "Market"
     CHECK(bar[3]->id == "notes");          // Window
     CHECK(bar[4]->id == "chat_commands");  // Tool
+}
+
+TEST_CASE("profile with extra Guild Wars paths and game plugins loads")
+{
+    const auto dir = std::filesystem::temp_directory_path() / L"gwr_profile_extra";
+    std::filesystem::create_directories(dir);
+    REQUIRE(gwr::json::WriteTextFileAtomic(dir / L"p.json",
+        "{\n   \"schema\": 1,\n   \"launcher\": {\n      \"extra_gw_paths\": [\n         \"D:\\\\GUILD WARS Multi\\\\Gw.exe\"\n      ],\n"
+        "      \"game_plugins\": [ {\"file\": \"a.zip\"}, {\"file\": \"b.dll\"} ]\n   }\n}"));
+    gwr::Profile p;
+    REQUIRE(gwr::LoadProfile(dir / L"p.json", p));
+    REQUIRE(p.launcher.extra_gw_paths.size() == 1);
+    CHECK(p.launcher.extra_gw_paths[0] == "D:\\GUILD WARS Multi\\Gw.exe");
+    CHECK(p.launcher.game_plugins.size() == 2);
+}
+
+TEST_CASE("the real settings profile loads")
+{
+    const char* appdata = std::getenv("LOCALAPPDATA");
+    if (!appdata) return;
+    const std::filesystem::path f = std::filesystem::path(appdata) / L"GWR-SAK" / L"profile.json";
+    if (!std::filesystem::exists(f)) return;
+    gwr::Profile p;
+    std::string err;
+    CHECK(gwr::LoadProfile(f, p, &err));
 }

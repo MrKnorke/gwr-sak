@@ -4,6 +4,7 @@ add_executable(gwr_tests
     HealpadLayoutTests.cpp
     HealpadPresetsTests.cpp
     StopwatchTests.cpp
+    AlarmTests.cpp
     PreventionTests.cpp
     WikiParseTests.cpp
     EnemyArmorTests.cpp
@@ -28,6 +29,9 @@ add_executable(gwr_tests
     CollectorLogicTests.cpp
     PreSearingTests.cpp
     ItemCollectorTests.cpp
+    BossCounterTests.cpp
+    EnemyListTests.cpp
+    LauncherTests.cpp
     I18nTests.cpp)
 target_link_libraries(gwr_tests PRIVATE gwr_common gwr_core_logic gwr_sdk Catch2::Catch2WithMain)
 target_compile_definitions(gwr_tests PRIVATE GWR_TEST_BIN_DIR="${GWR_BIN_DIR}")

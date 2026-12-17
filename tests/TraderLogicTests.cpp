@@ -20,6 +20,7 @@ TEST_CASE("Traders: kind from the NPC's name", "[traders]")
     CHECK(Classify("Weaponsmith") == Kind::Weaponsmith);
     CHECK(Classify("Armorer") == Kind::Armorer);
     CHECK(Classify("Skill Trainer") == Kind::SkillTrainer);
+    CHECK(Classify("Zytka [Skills]") == Kind::SkillTrainer);
     CHECK(Classify("Merchant") == Kind::Merchant);
     CHECK(Classify("Ascalon Guard") == Kind::None);
     CHECK(Classify("") == Kind::None);

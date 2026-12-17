@@ -269,13 +269,16 @@ const Guide* CurrentGuide()
 
 bool QuestMarker(pathing::Vec2* out)
 {
-    if (const Guide* g = CurrentGuide()) {
-        if (!g->has_game) return false;
+    const Guide* g = CurrentGuide();
+    if (g && g->has_game) {
         *out = g->game;
         return true;
     }
     const GW::Quest* q = GW::QuestMgr::GetActiveQuest();
-    if (!q || q->map_to != GW::Map::GetMapID()) return false;
+    // The next stop lies on another map: the game's marker is then the exit on this map, so lead there first.
+    const bool to_exit = g && g->has_world;
+    if (!q || (!to_exit && q->map_to != GW::Map::GetMapID())) return false;
+    if (g && !to_exit) return false;
     const float x = q->marker.x, y = q->marker.y;
     if (!std::isfinite(x) || !std::isfinite(y) || (x == 0 && y == 0) || std::abs(x) > 1e6f || std::abs(y) > 1e6f) return false;
     *out = {x, y};

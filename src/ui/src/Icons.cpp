@@ -318,6 +318,14 @@ void DrawIcon(ImDrawList* draw, std::string_view name, ImVec2 center, float size
         p.Line(3, 9, 21, 9);
         p.Poly({{7, 4}, {10, 9}, {12, 20.5f}, {14, 9}, {17, 4}});
     }
+    else if (name == "cloud") {
+        p.Arc(8.5f, 14, 4.5f, 90, 270);
+        p.Arc(13, 11, 5.5f, 160, 360);
+        p.Arc(16.5f, 14, 4.5f, 270, 450);
+        p.Line(8.5f, 18.5f, 16.5f, 18.5f);
+        p.Line(11, 21.5f, 10, 23);
+        p.Line(15, 21.5f, 14, 23);
+    }
     else if (name == "calendar") {
         p.Rect(3.5f, 5.5f, 20.5f, 20.5f, 2);
         p.Line(3.5f, 10, 20.5f, 10);

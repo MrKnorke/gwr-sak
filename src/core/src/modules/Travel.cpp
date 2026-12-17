@@ -68,6 +68,8 @@ struct TravelSettings {
     bool show_scroll_buttons = true;
     bool show_nearest_button = true;
     bool quest_double_click = true;  // double click a quest in the quest log: travel to the nearest outpost
+    uint32_t last_outpost = 0;       // outpost you were in most recently (for /tp last)
+    uint32_t prev_outpost = 0;       // the outpost before that
     std::vector<Destination> favorites = {
         {static_cast<uint32_t>(MapID::Temple_of_the_Ages)},       {static_cast<uint32_t>(MapID::Domain_of_Anguish)},
         {static_cast<uint32_t>(MapID::Kamadan_Jewel_of_Istan_outpost)}, {static_cast<uint32_t>(MapID::Embark_Beach)},
@@ -360,8 +362,32 @@ public:
             retry_at_.reset();
             SendTravel(pending_);
         }
-        if (const uint32_t quest_id = g_quest_travel.exchange(0)) TravelToQuest(quest_id);
+        if (const uint32_t quest_id = g_quest_travel.exchange(0)) TravelToQuest(quest_id, 0);
+        TrackOutpost();
         UpdateScroll();
+    }
+
+    // Remembers the outposts you were in, so /tp last can bring you back.
+    void TrackOutpost()
+    {
+        if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost || !GW::Map::GetIsMapLoaded()) return;
+        const auto here = static_cast<uint32_t>(GW::Map::GetMapID());
+        if (!here || here == settings_.last_outpost) return;
+        settings_.prev_outpost = settings_.last_outpost;
+        settings_.last_outpost = here;
+        RequestSave();
+    }
+
+    // /tp last: in an explorable area the outpost you came from, in an outpost the one before it.
+    void TravelToLastOutpost()
+    {
+        const bool in_outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+        const uint32_t target = in_outpost ? settings_.prev_outpost : settings_.last_outpost;
+        if (!target) {
+            sdk::Toast(sdk::LogLevel::Warn, TR("No previous outpost known yet"));
+            return;
+        }
+        TravelTo({target, settings_.district});
     }
 
     void __cdecl Draw(bool* visible) override
@@ -494,7 +520,7 @@ public:
         if (pending_.map_id && retrying_) {
             if (ImGui::Button(TRF("Stop retrying {}", game_text::MapName(pending_.map_id)).c_str())) StopRetry();
         }
-        ImGui::TextDisabled(TR("Right click: add/remove favourites · /tp <name|alias> [ae|ee|de|...] · /tp outpost|zm|zb|zv|zc|stop"));
+        ImGui::TextDisabled(TR("Right click: add/remove favourites · /tp <name|alias> [ae|ee|de|...] · /tp outpost|last|zm|zb|zv|zc|stop"));
         ImGui::End();
         if (close_requested_) {
             *visible = false;
@@ -544,7 +570,7 @@ public:
     {
         if (argc < 2) {
             sdk::Toast(sdk::LogLevel::Info,
-                       TR("Usage: /tp <outpost or alias> [district: ae ae1 int ee fr de it es pl ru kr cn jp], /tp outpost, /tp zm|zb|zv|zc, /tp urgoz|deep, /tp stop"));
+                       TR("Usage: /tp <outpost or alias> [district: ae ae1 int ee fr de it es pl ru kr cn jp], /tp outpost, /tp last, /tp zm|zb|zv|zc, /tp urgoz|deep, /tp stop"));
             return;
         }
         std::vector<std::string> words;
@@ -557,6 +583,7 @@ public:
                 return;
             }
             if (w == "outpost" || w == "nearest") return TravelNearestToPlayer();
+            if (w == "last" || w == "back" || w == "letzter") return TravelToLastOutpost();
             if (w == "zm") return TravelZaishen(travel_api::Zaishen::Mission);
             if (w == "zb") return TravelZaishen(travel_api::Zaishen::Bounty);
             if (w == "zv") return TravelZaishen(travel_api::Zaishen::Vanquish);
@@ -592,10 +619,11 @@ public:
     // GWToolbox QuestModule: double click on a quest (quest log or easyQuest) travels to the
     // outpost nearest to where it takes place. Only from an outpost, so a double click never
     // pulls you out of an explorable area.
-    bool TravelToQuest(uint32_t quest_id)
+    bool TravelToQuest(uint32_t quest_id, uint32_t fallback_map)
     {
         if (!settings_.quest_double_click || GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return false;
-        const MapID target = QuestTarget(quest_id);
+        MapID target = QuestTarget(quest_id);
+        if (target == MapID::None && fallback_map && fallback_map < static_cast<uint32_t>(MapID::Count)) target = static_cast<MapID>(fallback_map);
         if (target == MapID::None) return false;
         TravelNearest(target);
         return true;
@@ -898,11 +926,12 @@ void TravelToMap(uint32_t map_id)
     GW::GameThread::Enqueue([id] { GW::Map::Travel(id, District::Current, 0); });
 }
 
-bool TravelToQuest(uint32_t quest_id)
+bool TravelToQuest(uint32_t quest_id, uint32_t fallback_map)
 {
-    if (g_travel) return g_travel->TravelToQuest(quest_id);
+    if (g_travel) return g_travel->TravelToQuest(quest_id, fallback_map);
     if (GW::Map::GetInstanceType() != GW::Constants::InstanceType::Outpost) return false;
-    const MapID target = QuestTarget(quest_id);
+    MapID target = QuestTarget(quest_id);
+        if (target == MapID::None && fallback_map && fallback_map < static_cast<uint32_t>(MapID::Count)) target = static_cast<MapID>(fallback_map);
     if (target == MapID::None) return false;
     TravelToMap(static_cast<uint32_t>(target));
     return true;

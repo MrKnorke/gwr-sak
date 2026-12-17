@@ -60,6 +60,12 @@ void CheckRules(const Input& in, const Build& b)
         }
     }
     CHECK(points <= AttributePoints(in.level));
+    for (size_t i = 0; i < b.attributes.size(); ++i) {
+        for (size_t j = i + 1; j < b.attributes.size(); ++j) CHECK(b.attributes[i].first != b.attributes[j].first);
+    }
+    if (b.secondary) {
+        CHECK(std::any_of(b.attributes.begin(), b.attributes.end(), [&](const auto& a) { return AttributeProfession(a.first) == b.secondary; }));
+    }
     CHECK(std::count_if(b.attributes.begin(), b.attributes.end(), [](const auto& a) { return IsWeaponAttribute(a.first); }) <= 1);
     for (const uint32_t id : b.skills) {
         if (!id) continue;
@@ -246,7 +252,14 @@ TEST_CASE("the secondary is rolled 10% per profession, the primary's roll means 
     auto in = WarriorInput();
     in.unlocked_professions = 0x7fe;  // all ten
     uint32_t id = 900;
-    for (int p = 1; p <= 10; ++p) in.skills.push_back({id++, p, kNone, false});
+    for (int p = 1; p <= 10; ++p) {
+        in.skills.push_back({id++, p, kNone, false});
+        for (const int a : ProfessionAttributes(p, false)) {
+            if (a == kBeastMastery) continue;
+            in.skills.push_back({id++, p, a, false});
+            break;
+        }
+    }
     std::mt19937 rng(11);
     std::array<int, 11> counts{};
     constexpr int kRolls = 2000;
@@ -268,6 +281,22 @@ TEST_CASE("the secondary is rolled 10% per profession, the primary's roll means 
     }
 }
 
+TEST_CASE("no secondary stays at 10% with few unlocked professions, a secondary always gets an attribute")
+{
+    const auto in = WarriorInput();  // Ranger, Monk and Elementalist unlocked
+    std::mt19937 rng(5);
+    std::array<int, 11> counts{};
+    constexpr int kRolls = 2000;
+    for (int i = 0; i < kRolls; ++i) {
+        const auto b = Roll(in, rng);
+        CheckRules(in, b);  // also checks the secondary attribute
+        ++counts[b.secondary];
+    }
+    CHECK(counts[0] > kRolls / 10 * 7 / 10);
+    CHECK(counts[0] < kRolls / 10 * 13 / 10);
+    for (const int p : {kRanger, kMonk, kElementalist}) CHECK(counts[p] > kRolls * 3 / 10 * 7 / 10);  // about 600 each
+}
+
 TEST_CASE("green and gold weapons are preferred, locked professions are skipped")
 {
     auto in = WarriorInput();
@@ -276,6 +305,28 @@ TEST_CASE("green and gold weapons are preferred, locked professions are skipped"
     in.weapons.push_back({3, 41, 9, true});  // scythe: dervish is not unlocked
     std::mt19937 rng(3);
     for (int i = 0; i < 100; ++i) CHECK(Roll(in, rng).weapon_item_id == 2);
+}
+
+TEST_CASE("max damage weapons first, then gold, purple, blue, white")
+{
+    auto in = WarriorInput();
+    Weapon white{1, kSwords, 9, false}, blue{2, kSwords, 9, false}, purple{3, kSwords, 9, false}, gold{4, kSwords, 9, false},
+        max{5, kAxe, 9, false};
+    white.tier = kWeaponTierWhite;
+    blue.tier = kWeaponTierBlue;
+    purple.tier = kWeaponTierPurple;
+    gold.tier = kWeaponTierGold;
+    std::mt19937 rng(21);
+    in.weapons = {white, blue, purple, gold, max};
+    for (int i = 0; i < 50; ++i) CHECK(Roll(in, rng).weapon_item_id == 5);
+    in.weapons = {white, blue, purple, gold};
+    for (int i = 0; i < 50; ++i) CHECK(Roll(in, rng).weapon_item_id == 4);
+    in.weapons = {white, blue, purple};
+    for (int i = 0; i < 50; ++i) CHECK(Roll(in, rng).weapon_item_id == 3);
+    in.weapons = {white, blue};
+    for (int i = 0; i < 50; ++i) CHECK(Roll(in, rng).weapon_item_id == 2);
+    in.weapons = {white};
+    for (int i = 0; i < 50; ++i) CHECK(Roll(in, rng).weapon_item_id == 1);
 }
 
 TEST_CASE("an attribute without known skills is not picked; no weapon still gives a build")

@@ -36,6 +36,10 @@ inline bool IsGuildAnnouncement(std::wstring_view line)
 // achieved a title, the gods blessed the world with their favor (or no longer do).
 bool IsWorldNews(std::wstring_view line);
 
+// The game's short notices (invalid spell target, own item pickup) by known code; the "Infos" chat.
+// SocialNetwork also puts other lines without a sender there (quest added, faction lost, ...).
+bool IsGameInfo(std::wstring_view line);
+
 // Guild Wars cuts chat messages after this many characters.
 inline constexpr size_t kMaxChat = 120;
 

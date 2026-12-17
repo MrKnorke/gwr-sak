@@ -133,6 +133,14 @@ std::optional<Layout> Read()
 
 }
 
+GW::UI::Frame* HealthBarsFrame(GW::UI::Frame** party_out)
+{
+    GW::UI::Frame* party = nullptr;
+    GW::UI::Frame* bars = HealthBars(&party);
+    if (party_out) *party_out = party;
+    return bars;
+}
+
 const Bar* Layout::Find(uint32_t agent_id) const
 {
     for (const auto& b : bars) {

@@ -2,6 +2,7 @@
 
 #include "D3D11Window.h"
 #include "Injector.h"
+#include "MultiLaunch.h"
 
 #include <gwr/Catalog.h>
 #include <gwr/Profile.h>
@@ -11,6 +12,8 @@
 #include <filesystem>
 #include <future>
 #include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -53,13 +56,16 @@ private:
     void CollectFinishedActions();
     void Notify(std::string text, ImU32 color);
     void BrowseGamePath();
-    void LaunchGame();
+    void LaunchGame(std::optional<std::filesystem::path> exe = std::nullopt);
+    void BrowseExtraGwPath();
+    void StartCopyInstall();
     void BrowsePluginFiles();
     void ImportPlugins(const std::vector<std::filesystem::path>& files);
 
     void DrawHeader();
     void DrawSidebar(float width);
     void DrawClients();
+    void DrawMultiLaunch();
     void DrawBarCard();
     void DrawSettingsCard();
     void DrawToasts();
@@ -80,6 +86,7 @@ private:
     bool dirty_ = false;
     Clock::time_point dirty_since_{};
     Clock::time_point next_poll_{};
+    bool waiting_for_game_ = false;
 
     std::vector<GameProcess> clients_;
     std::map<DWORD, PendingAction> pending_;
@@ -88,6 +95,12 @@ private:
     std::vector<Toast> toasts_;
 
     std::future<InjectResult> launch_;     // Play: start Gw.exe and load the game plugins
+    struct CopyJob {
+        CopyProgress progress;
+        std::filesystem::path copied_exe;
+    };
+    std::shared_ptr<CopyJob> copy_job_;   // multilaunch: copying the Guild Wars folder for another client
+    std::future<InjectResult> copy_;
     bool open_plugins_ = false;            // open the plugin popup next frame
     std::filesystem::path gw_launcher_dir_;
     std::vector<std::filesystem::path> gw_launcher_files_;

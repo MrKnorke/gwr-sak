@@ -1,6 +1,7 @@
 #include "ModuleManager.h"
 
 #include "GameApi.h"
+#include "Overlay.h"
 #include "modules/BuiltinModules.h"
 
 #include <gwr/Json.h>
@@ -146,12 +147,21 @@ void ModuleManager::Update(float delta_seconds)
 void ModuleManager::Draw()
 {
     std::scoped_lock lock(mutex_);
+    // The open world map lies on top of every other module (action bars, chat, HeroBoard, widgets ...).
+    const bool world_map = game::IsWorldMapShowing();
+    const bool pregame = game::IsPreGame();
     for (auto& [id, loaded] : loaded_) {
         if (IsPaused(*loaded.info)) continue;
         auto& state = profile_.modules[id];
         const bool before = state.visible;
+        // Before a character is logged in (login screen, character select) only the modules made for
+        // those screens are shown; every in-game feature stays hidden.
+        const bool pregame_module = id == "launcher" || id == "char_select";
+        const bool hide = (world_map && id != "world_map") || (pregame && !pregame_module);
         ImGui::PushID(id.c_str());
+        if (hide) overlay::BeginHidden();
         loaded.module->Draw(&state.visible);
+        if (hide) overlay::EndHidden();
         ImGui::PopID();
         if (state.visible != before) MarkProfileDirty();
     }
@@ -235,6 +245,7 @@ std::string ModuleManager::ErrorFor(std::string_view id) const
 
 bool ModuleManager::IsPaused(const ModuleInfo& info) const
 {
+    if (info.pre_searing_only && !game::InPreSearing()) return true;
     return info.gameplay && !game::GameplayAllowed();
 }
 

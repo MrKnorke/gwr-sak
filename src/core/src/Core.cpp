@@ -385,6 +385,8 @@ void __cdecl OnRender(IDirect3DDevice9* device)
     if (game::ShouldDrawOverlay()) {
         g_modules.Draw();
         g_settings.Draw(g_modules);
+        // The bar is always drawn (also at the login screen and over the world map) so the hotkey
+        // can show and hide it everywhere, and "show bar at game start" is visible right away.
         g_bar.Draw(g_modules, g_bar_open);
         toasts::Draw(g_bar.Height() + 8.0f);
     }

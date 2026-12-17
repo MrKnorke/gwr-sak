@@ -2,12 +2,15 @@
 
 #include "GameText.h"
 #include "GameUtil.h"
+#include "game/Http.h"
 
+#include <gwr/Json.h>
 #include <gwr/TextUtil.h>
 #include <gwr/sdk/ModuleBase.h>
 #include <gwr/ui/Widgets.h>
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/CharContext.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Item.h>
@@ -25,13 +28,19 @@
 
 #include <imgui.h>
 
+#include <atomic>
 #include <charconv>
+#include <cstring>
 #include <format>
+#include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 #include <gwr/I18n.h>
+#include <Windows.h>
 
 namespace gwr::core {
 
@@ -42,8 +51,69 @@ struct InfoSettings {
     bool show_item = true;
     bool show_quest = true;
     bool show_resign_log = true;
+    bool show_server = true;
     bool last_to_resign_warning = false;
+    std::map<std::string, std::string> locations;  // server ip -> "City, Country"
 };
+
+constexpr uint64_t kRetryMs = 60'000;
+
+struct IpapiCo {
+    std::string city;
+    std::string country_name;
+    bool error = false;
+};
+
+struct IpwhoIs {
+    bool success = false;
+    std::string city;
+    std::string country;
+};
+
+std::string JoinLocation(const std::string& city, const std::string& country)
+{
+    if (city.empty()) return country;
+    if (country.empty()) return city;
+    return city + ", " + country;
+}
+
+// Looks the address up; empty when neither service answered.
+std::string Locate(const std::string& ip)
+{
+    const std::wstring wip(ip.begin(), ip.end());
+    if (const auto r = http::Get(L"https://ipapi.co/" + wip + L"/json/"); r.ok) {
+        IpapiCo geo;
+        if (json::FromString(r.body, geo) && !geo.error) {
+            if (auto s = JoinLocation(geo.city, geo.country_name); !s.empty()) return s;
+        }
+    }
+    if (const auto r = http::Get(L"https://ipwho.is/" + wip); r.ok) {
+        IpwhoIs geo;
+        if (json::FromString(r.body, geo) && geo.success) return JoinLocation(geo.city, geo.country);
+    }
+    return {};
+}
+
+// CharContext::host holds the server's sockaddr (IPv4 in practice).
+std::string CurrentServerIp()
+{
+    const GW::CharContext* c = GW::GetCharContext();
+    if (!c) return {};
+    uint16_t family = 0;
+    std::memcpy(&family, c->host, sizeof(family));
+    if (family == 2 /* AF_INET */) {
+        const uint8_t* a = c->host + 4;
+        if (!a[0] && !a[1] && !a[2] && !a[3]) return {};
+        return std::format("{}.{}.{}.{}", a[0], a[1], a[2], a[3]);
+    }
+    if (family == 23 /* AF_INET6 */ && sizeof(c->host) >= 24) {
+        const uint8_t* a = c->host + 8;
+        std::string s;
+        for (int i = 0; i < 16; i += 2) s += std::format("{}{:02x}{:02x}", i ? ":" : "", a[i], a[i + 1]);
+        return s;
+    }
+    return {};
+}
 
 enum class ResignStatus { Unknown, NotInParty, Connected, Resigned };
 
@@ -111,22 +181,59 @@ public:
 
     void __cdecl Terminate() override
     {
+        if (worker_.joinable()) worker_.join();
         GW::UI::RemoveUIMessageCallback(&dialog_entry_);
         GW::UI::RemoveUIMessageCallback(&resign_entry_);
         GW::Chat::DeleteCommand(&chat_entry_);
         s_instance = nullptr;
     }
 
+    // Update, Draw and SaveSettings are serialized by the module manager; mutex_ only guards the
+    // hand-over from the lookup thread.
+    void __cdecl Update(float) override
+    {
+        if (GW::Map::GetInstanceType() == GW::Constants::InstanceType::Loading) return;
+        {
+            std::scoped_lock lock(mutex_);
+            if (!found_ip_.empty()) {
+                settings_.locations[std::move(found_ip_)] = std::move(found_location_);
+                found_ip_.clear();
+                RequestSave();
+            }
+        }
+        if (!settings_.show_server) return;
+        if (auto ip = CurrentServerIp(); ip != ip_) {
+            ip_ = std::move(ip);
+            next_try_ = 0;
+        }
+        if (ip_.empty() || settings_.locations.contains(ip_) || fetching_) return;
+        const uint64_t now = GetTickCount64();
+        if (now < next_try_) return;
+        next_try_ = now + kRetryMs;
+        if (worker_.joinable()) worker_.join();
+        fetching_ = true;
+        worker_ = std::thread([this, ip = ip_] {
+            auto location = Locate(ip);
+            if (!location.empty()) {
+                std::scoped_lock lock(mutex_);
+                found_ip_ = ip;
+                found_location_ = std::move(location);
+            }
+            fetching_ = false;
+        });
+    }
+
     void __cdecl Draw(bool* visible) override
     {
         if (!*visible) return;
         ImGui::SetNextWindowSize(ImVec2(340, 0), ImGuiCond_FirstUseEver);
-        if (ImGui::Begin(TR("Info##gwr"), visible)) {
+        if (ImGui::Begin(TR("Game Infos##gwr"), visible)) {
             DrawGeneral();
             if (settings_.show_dialog && ImGui::CollapsingHeader(TR("Dialog"))) DrawDialog();
             if (settings_.show_item && ImGui::CollapsingHeader(TR("Hovered item"))) DrawItem();
             if (settings_.show_quest && ImGui::CollapsingHeader(TR("Quest"))) DrawQuest();
             if (settings_.show_resign_log && ImGui::CollapsingHeader(TR("Resign log"))) DrawResignLog();
+            if (settings_.show_server && ImGui::CollapsingHeader(TR("Server"), ImGuiTreeNodeFlags_DefaultOpen)) DrawServer();
             ImGui::TextDisabled(TR("Click a value to copy it."));
         }
         ImGui::End();
@@ -138,9 +245,18 @@ public:
         changed |= ImGui::Checkbox(TR("Show hovered item"), &settings_.show_item);
         changed |= ImGui::Checkbox(TR("Show quest"), &settings_.show_quest);
         changed |= ImGui::Checkbox(TR("Show resign log"), &settings_.show_resign_log);
+        changed |= ImGui::Checkbox(TR("Show server"), &settings_.show_server);
         changed |= ui::CheckboxHelp(TR("Warn when you're the last player to resign"), &settings_.last_to_resign_warning,
                                     TR("Shows a message once everyone else in the party has typed /resign."));
         ImGui::TextDisabled(TR("/resignlog sends every player's resign status to party chat; /resignlog pending only those who haven't."));
+        ImGui::TextDisabled(TR("The server location comes from ipapi.co (fallback ipwho.is) and is remembered per server."));
+        ImGui::Text(TR("Known servers: %d"), static_cast<int>(settings_.locations.size()));
+        ImGui::SameLine();
+        if (ImGui::SmallButton(TR("Forget"))) {
+            settings_.locations.clear();
+            next_try_ = 0;
+            changed = true;
+        }
         if (changed) RequestSave();
     }
 
@@ -335,6 +451,23 @@ private:
         ImGui::EndTable();
     }
 
+    // ---- server --------------------------------------------------------------------
+
+    void DrawServer()
+    {
+        if (ip_.empty()) {
+            ImGui::TextDisabled(TR("No server."));
+            return;
+        }
+        std::string location;
+        if (const auto it = settings_.locations.find(ip_); it != settings_.locations.end()) location = it->second;
+        else if (fetching_) location = TR("locating...");
+        if (!BeginFields("##server")) return;
+        Field(TR("IP"), ip_);
+        Field(TR("Location"), location);
+        ImGui::EndTable();
+    }
+
     // ---- resign log ----------------------------------------------------------------
 
     static const GW::PartyInfo* Party() { return GW::PartyMgr::GetPartyInfo(); }
@@ -503,6 +636,14 @@ private:
     uint32_t last_item_id_ = 0;
 
     std::unordered_map<uint32_t, MemberStatus> statuses_;
+
+    std::mutex mutex_;
+    std::string found_ip_;  // lookup result, guarded by mutex_
+    std::string found_location_;
+    std::string ip_;
+    uint64_t next_try_ = 0;
+    std::atomic<bool> fetching_ = false;
+    std::thread worker_;
 };
 
 }

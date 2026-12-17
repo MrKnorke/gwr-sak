@@ -8,6 +8,7 @@
 // decoded on a worker thread and kept as ImGui textures for the rest of the session.
 namespace gwr::core::wiki_images {
 
+// A name starting with "https://" is downloaded from that address instead.
 // Texture of the wiki file "<file_name>" (with extension, spaces allowed). 0 until it has been
 // downloaded and decoded, and for good if the wiki has no such file (at most 4096 px a side). Render thread only.
 ImTextureID Texture(const std::string& file_name);

@@ -7,7 +7,12 @@
 // and alliance chats. The bar at the bottom searches friends (and adds the searched name), ignores a
 // player and switches to the ignore list.
 #include "BuiltinModules.h"
+#include "ChatFilterPanel.h"
 #include "ChatLineLogic.h"
+#include "game/BuildCard.h"
+#include "game/BuildLoader.h"
+#include "game/HeroNicknames.h"
+#include "BuildLibraryLogic.h"
 #include "game/ChatSuggest.h"
 #include "game/GameText.h"
 #include "game/GameUtil.h"
@@ -30,6 +35,7 @@
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Agent.h>
 #include <GWCA/GameEntities/Friendslist.h>
+#include <GWCA/GameEntities/Hero.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/ChatMgr.h>
 #include <GWCA/Managers/FriendListMgr.h>
@@ -44,6 +50,8 @@
 #include <imgui.h>
 
 #include <Windows.h>
+#include <KnownFolders.h>
+#include <ShlObj.h>
 #include <mmsystem.h>
 #include <cmath>
 
@@ -58,6 +66,7 @@
 #include <cwctype>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <format>
 #include <map>
 #include <mutex>
@@ -113,6 +122,7 @@ struct SocialNetworkSettings {
     float expanded_width = 0;    // window width to restore when leaving the compact column
     dungeonfinder::DungeonFinderSettings dungeon;  // the Dungeon Finder view
     TradeSettings trade;                           // the trade chat window (opened from the header)
+    ChatFilterSettings chat_filter;                // GWToolbox-style message filter (drops, warnings, words, players)
     std::map<std::string, int> command_uses;       // chat command menu: command -> times sent from it
 };
 
@@ -142,15 +152,22 @@ struct ChatEntry {
     std::wstring source;        // announcements: the line as received, to spot repeats
     bool news = false;          // world news (Hall of Heroes, titles, favor of the gods)
     int64_t time = 0;
-    // Build links "[Name;code]" in the text: shown as the code with the skill bar below.
+    // Build links ("[Name;code]", bare codes) in the text: shown as the name with the build card below.
     bool builds_parsed = false;
     std::string builds_for;
     std::string shown;
-    std::vector<std::array<uint32_t, 8>> builds;
+    std::vector<build_card::Card> builds;
 };
 
-// Finds the "[Name;code]" build links of a line (GW template codes) and keeps their skill bars; the
-// text shown is the line with every link reduced to its code.
+bool IsCodeChar(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+}
+
+// Finds the build links of a line and keeps their build cards. Recognised: "[Name;code]" (the game
+// may send the brackets escaped, "\[Name;code\]"), "[code]" and a bare template code as a word of
+// its own. The text shown is the line with every link reduced to its build name (a bare code is
+// dropped, the card shows the build).
 void ParseBuilds(ChatEntry& e)
 {
     if (e.builds_parsed && e.builds_for == e.text) return;
@@ -161,31 +178,124 @@ void ParseBuilds(ChatEntry& e)
     const std::string& t = e.text;
     size_t i = 0;
     while (i < t.size()) {
-        const size_t open = t.find('[', i);
-        if (open == std::string::npos) break;
-        const size_t close = t.find(']', open);
-        if (close == std::string::npos) break;
-        const size_t semi = t.rfind(';', close);
-        if (semi != std::string::npos && semi > open) {
-            size_t a = semi + 1, b = close;
-            while (a < b && t[a] == ' ') ++a;
-            while (b > a && t[b - 1] == ' ') --b;
-            const std::string code = t.substr(a, b - a);
-            GW::SkillbarMgr::SkillTemplate st{};
-            if (!code.empty() && GW::SkillbarMgr::DecodeSkillTemplate(st, code.c_str())) {
-                std::array<uint32_t, 8> skills{};
-                for (size_t k = 0; k < 8; ++k) skills[k] = static_cast<uint32_t>(st.skills[k]);
-                e.builds.push_back(skills);
-                e.shown.append(t, i, open - i);
-                e.shown += code;
-                i = close + 1;
-                continue;
+        if (t[i] == '[' || (t[i] == '\\' && i + 1 < t.size() && t[i + 1] == '[')) {
+            const size_t open = t[i] == '[' ? i : i + 1;
+            const size_t close = t.find(']', open);
+            if (close != std::string::npos) {
+                const size_t semi = t.rfind(';', close);
+                const bool named = semi != std::string::npos && semi > open;
+                size_t a = (named ? semi : open) + 1, b = close;
+                while (b > a && (t[b - 1] == '\\' || t[b - 1] == ' ')) --b;
+                while (a < b && t[a] == ' ') ++a;
+                const std::string code = t.substr(a, b - a);
+                if (const auto card = build_card::FromCode(code)) {
+                    std::string name = named ? t.substr(open + 1, semi - open - 1) : std::string();
+                    while (!name.empty() && name.back() == ' ') name.pop_back();
+                    e.builds.push_back(*card);
+                    e.builds.back().title = name;
+                    e.shown += name.empty() ? code : name;
+                    i = close + 1;
+                    continue;
+                }
+            }
+        } else if ((i == 0 || t[i - 1] == ' ' || t[i - 1] == '\n') && IsCodeChar(t[i])) {
+            size_t end = i;
+            while (end < t.size() && IsCodeChar(t[end])) ++end;
+            while (end < t.size() && t[end] == '=') ++end;
+            const bool word_end = end == t.size() || t[end] == ' ' || t[end] == '\n';
+            if (word_end && end - i >= 10) {
+                if (const auto card = build_card::FromCode(std::string_view(t).substr(i, end - i))) {
+                    e.builds.push_back(*card);
+                    while (!e.shown.empty() && e.shown.back() == ' ') e.shown.pop_back();
+                    i = end;
+                    while (i < t.size() && t[i] == ' ') ++i;
+                    continue;
+                }
             }
         }
-        e.shown.append(t, i, close + 1 - i);
-        i = close + 1;
+        e.shown += t[i++];
     }
-    if (i < t.size()) e.shown.append(t, i, std::string::npos);
+}
+
+// Build link actions: save as template file, give to a hero (outposts only).
+std::string SaveBuildTemplate(const build_card::Card& card)
+{
+    namespace fs = std::filesystem;
+    PWSTR docs = nullptr;
+    fs::path dir;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &docs))) dir = fs::path(docs) / L"Guild Wars" / L"Templates" / L"Skills";
+    CoTaskMemFree(docs);
+    if (dir.empty()) return {};
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    std::string base = build_library::SanitizeName(card.title.empty() ? card.classes : card.title);
+    if (base.empty()) base = "Build";
+    fs::path path;
+    for (int n = 1; n < 1000; ++n) {
+        const std::string name = n == 1 ? base : std::format("{} ({})", base, n);
+        path = dir / build_library::FromUtf8(name + ".txt");
+        if (!fs::exists(path, ec)) break;
+    }
+    std::ofstream out(path, std::ios::binary);
+    if (!out) return {};
+    out << card.code;
+    out.close();
+    return out ? build_library::ToUtf8(path.stem()) : std::string();
+}
+
+// Heroes the character owns (all when the game does not tell), by display name.
+std::vector<std::pair<std::string, uint32_t>> OwnedHeroes()
+{
+    std::vector<std::pair<std::string, uint32_t>> heroes;
+    const auto* world = GW::GetWorldContext();
+    const bool known = world && world->hero_info.valid() && world->hero_info.size() > 0;
+    for (const uint32_t id : build_loader::SelectableHeroes()) {
+        if (id == 0) continue;
+        if (known) {
+            bool owned = false;
+            for (const auto& h : world->hero_info) owned = owned || static_cast<uint32_t>(h.hero_id) == id;
+            if (!owned) continue;
+        }
+        std::string label = hero_nicknames::Get(id);
+        if (label.empty()) label = build_loader::HeroName(id);
+        heroes.emplace_back(std::move(label), id);
+    }
+    std::ranges::stable_sort(heroes, [](const auto& a, const auto& b) { return text::ToLowerAscii(a.first) < text::ToLowerAscii(b.first); });
+    return heroes;
+}
+
+// Row of buttons under a build card: save, use, and a hero list to give it to. Returns its height.
+float DrawBuildButtons(const build_card::Card& card, ImVec2 pos, float width, float f)
+{
+    const float h = ImGui::GetFrameHeight();
+    const float gap = 4 * f;
+    ImGui::PushID(&card);
+    const ImVec2 back = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(pos);
+    if (ImGui::Button(TR("Save build"))) {
+        const std::string saved = SaveBuildTemplate(card);
+        if (saved.empty()) sdk::Toast(sdk::LogLevel::Warn, TR("Build could not be saved"));
+        else sdk::Toast(sdk::LogLevel::Info, TRF("Build saved as {}", saved));
+    }
+    ImGui::SameLine(0, gap);
+    if (ImGui::Button(TR("Use build"))) build_loader::LoadPlayer(card.code);
+    ImGui::SameLine(0, gap);
+    const bool outpost = GW::Map::GetInstanceType() == GW::Constants::InstanceType::Outpost;
+    const float used = ImGui::GetCursorScreenPos().x - pos.x;
+    ImGui::SetNextItemWidth(std::max(90 * f, width - used));
+    ImGui::BeginDisabled(!outpost);
+    if (ImGui::BeginCombo("##hero", TR("Give to hero"))) {
+        for (const auto& [label, id] : OwnedHeroes()) {
+            if (ImGui::Selectable((label + "##h" + std::to_string(id)).c_str()))
+                build_loader::LoadTeam({build_loader::Request{id, card.code, -1, std::string()}}, false, 0);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    if (!outpost && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", TR("Heroes can only be changed in an outpost."));
+    ImGui::SetCursorScreenPos(back);
+    ImGui::PopID();
+    return h;
 }
 
 struct GroupChat {
@@ -381,6 +491,8 @@ constexpr std::array<std::string_view, 3> kDefaultTopCommands = {"resign", "stuc
 
 // Not a game channel: world news from every channel are collected here, read only.
 constexpr auto kNewsChannel = static_cast<GW::Chat::Channel>(0x7F);
+// Not a game channel either: the game's own notices (quest added, invalid target, item picked up).
+constexpr auto kInfoChannel = static_cast<GW::Chat::Channel>(0x7E);
 
 constexpr size_t kMaxMessages = 300;  // per group chat, oldest lines are dropped
 constexpr const char* kDot = "  \xC2\xB7  ";
@@ -492,9 +604,11 @@ public:
               {GW::Chat::CHANNEL_ALLIANCE, '%', "Alliance", "globe", IM_COL32(0xF1, 0x9C, 0x5B, 0xFF)},
               {GW::Chat::CHANNEL_TRADE, '$', "Trade", "trade", IM_COL32(0xE5, 0x7B, 0xD5, 0xFF)},
               {kNewsChannel, 0, "News", "info", IM_COL32(0x5B, 0xC8, 0xF5, 0xFF)},
+              {kInfoChannel, 0, "Infos", "info", IM_COL32(0xB0, 0xB8, 0xC4, 0xFF)},
           }},
           dungeon_(settings_.dungeon, [this] { RequestSave(); }),
-          trade_(settings_.trade, [this] { RequestSave(); })
+          trade_(settings_.trade, [this] { RequestSave(); }),
+          chat_filter_(settings_.chat_filter, [this] { RequestSave(); })
     {
     }
 
@@ -502,6 +616,7 @@ public:
     {
         RebuildFilterLists();
         trade_.Initialize();
+        chat_filter_.Initialize();
         // Chat filter: runs before the game logs the line and may block it.
         GW::UI::RegisterUIMessageCallback(
             &chat_entry_, GW::UI::UIMessage::kLogChatMessage,
@@ -538,6 +653,7 @@ public:
             [this](GW::HookStatus* status, GW::UI::UIMessage, void* wparam, void*) {
                 if (status->blocked || !wparam) return;
                 const auto* packet = static_cast<GW::UI::UIPacket::kSendChatMessage*>(wparam);
+                last_send_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
                 // A whisper goes out as "Name,text.
                 if (!packet->message || packet->message[0] != L'"') return;
                 const std::wstring_view line(packet->message + 1);
@@ -552,6 +668,7 @@ public:
     {
         dungeon_.Update();
         trade_.Update();
+        chat_filter_.Update();
     }
 
     void __cdecl DrawSettings() override
@@ -561,8 +678,12 @@ public:
             ui::TextSecondary("%s", TR("Chats, friends and the Dungeon Finder. More options are in the module's own window."));
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(TR("Chat Filter"))) {
+        if (ImGui::BeginTabItem(TR("Chat"))) {
             DrawChatSettings();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem(TR("Chat Filter"))) {
+            chat_filter_.DrawSettings();
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem(TR("Dungeon Finder"))) {
@@ -576,12 +697,17 @@ public:
         ImGui::EndTabBar();
     }
 
-    void OnSettingsLoaded() override { RebuildFilterLists(); }
+    void OnSettingsLoaded() override
+    {
+        RebuildFilterLists();
+        chat_filter_.SettingsLoaded();
+    }
 
     void __cdecl Terminate() override
     {
         dungeon_.Terminate();
         trade_.Terminate();
+        chat_filter_.Terminate();
         GW::UI::RemoveUIMessageCallback(&chat_entry_);
         GW::UI::RemoveUIMessageCallback(&whisper_entry_);
         chat_suggest::SetUsage(nullptr);
@@ -640,7 +766,16 @@ public:
             return;
         }
         if (open_chat_ >= 0 || open_private_ >= 0) {
-            DrawConversation();
+            // The chat icon column stays visible next to the open chat.
+            int rail_group = -1;
+            int rail_private = -1;
+            if (ImGui::BeginChild("##rail", ImVec2(CompactWidth() - ImGui::GetStyle().WindowPadding.x, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) DrawChatIcons(rail_group, rail_private);
+            ImGui::EndChild();
+            ImGui::SameLine();
+            if (ImGui::BeginChild("##conversation", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) DrawConversation();
+            ImGui::EndChild();
+            if (rail_group >= 0) OpenChat(rail_group);
+            else if (rail_private >= 0) OpenPrivate(rail_private);
             ImGui::End();
             return;
         }
@@ -698,10 +833,10 @@ private:
             swallow_enter_char_ = true;
             return true;
         }
-        // Shift+1..6 switch to Local, Party, Guild, Alliance, Trade, News; Backspace jumps to the
+        // Shift+1..7 switch to Local, Party, Guild, Alliance, Trade, News, Infos; Backspace jumps to the
         // topmost chat with unread messages. Neither focuses the input line, game keys keep working.
         if (message == WM_KEYDOWN && window_visible_ && !settings_.compact && !GW::Chat::GetIsTyping() && !(GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
-            if (wparam >= '1' && wparam <= '6' && (GetKeyState(VK_SHIFT) & 0x8000)) {
+            if (wparam >= '1' && wparam <= '7' && (GetKeyState(VK_SHIFT) & 0x8000)) {
                 const int index = static_cast<int>(wparam - '1');
                 if (index < static_cast<int>(groups_.size())) {
                     OpenChat(index);
@@ -756,6 +891,7 @@ private:
     std::vector<std::string> senders_;
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> recent_;
     std::atomic<const wchar_t*> hidden_line_{nullptr};
+    std::atomic<int64_t> last_send_ms_{-100000};
 
     // ---- chat filter ---------------------------------------------------------------------
 
@@ -911,7 +1047,10 @@ private:
         const bool news = chat_line::IsWorldNews(message);
         if (announcement) channel = GW::Chat::CHANNEL_GUILD;
         else if (news) channel = kNewsChannel;
-        else if (channel == kNewsChannel) return;
+        else if (channel == kNewsChannel || channel == kInfoChannel) return;
+        const GW::Chat::Channel original_channel = channel;
+        bool info = !announcement && !news && chat_line::IsGameInfo(message);
+        if (info) channel = kInfoChannel;
         // Replies of chat commands and the game's own notices (/age, /deaths, emotes, warnings,
         // GWCA messages) arrive on channels without a chat of their own: show them as local lines.
         switch (channel) {
@@ -946,9 +1085,16 @@ private:
             pending_whisper_.clear();
             return;
         }
+        const auto parsed = chat_line::Parse(message);
+        // Other lines of the game without a sender (quest added, faction lost, ...) are notices too.
+        // Emotes and local lines of players stay in Local.
+        if (!info && !announcement && !news && channel == GW::Chat::CHANNEL_ALL && original_channel != GW::Chat::CHANNEL_EMOTE
+            && parsed.sender.empty() && !(message[0] == 0x8102 && message[1] == 0xEFE)) {
+            info = true;
+            channel = kInfoChannel;
+        }
         const auto it = std::ranges::find_if(groups_, [channel](const GroupChat& g) { return g.channel == channel; });
         if (it == groups_.end()) return;
-        const auto parsed = chat_line::Parse(message);
         ChatEntry e;
         e.sender = text::Narrow(parsed.sender);
         e.text = text::Narrow(parsed.text);
@@ -956,8 +1102,8 @@ private:
         if (e.text.empty() && e.encoded.empty()) return;
         e.time = static_cast<int64_t>(std::time(nullptr));
         e.announcement = announcement;
-        e.news = news;
-        if (news) {
+        e.news = news || info;
+        if (news || info) {
             // A sentence of the game with names in it: decode the whole line.
             e.sender.clear();
             e.text.clear();
@@ -988,7 +1134,19 @@ private:
         const bool reading = window_visible_ && open_chat_ == index;
         if (!it->messages.back().own && !reading) ++it->unread;
         if (PersistedChannel(it->channel)) MarkDirtyLocked();
-        if (!it->messages.back().own && !announcement && !news) {
+        // NPC dialogue (a sender that is no player in the instance) stays silent.
+        bool npc = false;
+        if (!parsed.sender.empty()) {
+            npc = true;
+            for (uint32_t id = 0; id < 256; ++id) {
+                const wchar_t* pn = GW::PlayerMgr::GetPlayerName(id);
+                if (pn && *pn && parsed.sender == pn) { npc = false; break; }
+            }
+        }
+        // Echo of a line you just sent: no sound either.
+        const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const bool just_sent = now_ms - last_send_ms_.load() < 1500;
+        if (!it->messages.back().own && !announcement && !news && !info && !npc && !just_sent) {
             const ChatSettings& cs = settings_.chat;
             const int sound = channel == GW::Chat::CHANNEL_GROUP ? cs.party_sound
                             : channel == GW::Chat::CHANNEL_GUILD ? cs.guild_sound
@@ -1485,7 +1643,7 @@ private:
     float CompactWidth() const { return CompactAvatarRadius() * 2 + 16 * f_ + ImGui::GetStyle().WindowPadding.x * 2; }
 
     // One avatar of the column with the unread badge on its top right; returns whether it was clicked.
-    bool CompactItem(const char* id, const Avatar& avatar, const std::string& name, int unread)
+    bool CompactItem(const char* id, const Avatar& avatar, const std::string& name, int unread, bool selected = false)
     {
         const float w = ImGui::GetContentRegionAvail().x;
         const float h = CompactAvatarRadius() * 2 + 10 * f_;
@@ -1493,7 +1651,7 @@ private:
         const bool clicked = ImGui::InvisibleButton(id, ImVec2(w, h));
         const bool hovered = ImGui::IsItemHovered();
         auto* draw = ImGui::GetWindowDrawList();
-        if (hovered) draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), ui::color::SurfaceHover, 6 * f_);
+        if (hovered || selected) draw->AddRectFilled(pos, ImVec2(pos.x + w, pos.y + h), ui::color::SurfaceHover, 6 * f_);
         const float r = CompactAvatarRadius();
         const ImVec2 center(pos.x + w * 0.5f, pos.y + h * 0.5f);
         DrawAvatar(draw, center, r, avatar);
@@ -1528,40 +1686,45 @@ private:
 
         int open_group = -1;
         int open_private = -1;
-        if (ImGui::BeginChild("##compact", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) {
-            std::scoped_lock lock(chat_mutex_);
-            for (int i = 0; i < static_cast<int>(groups_.size()); ++i) {
-                const GroupChat& g = groups_[i];
-                ImGui::PushID(i);
-                if (CompactItem("##group", Avatar{g.icon, g.color, ui::WithAlpha(g.color, 0.16f)}, TR(g.name), g.unread)) open_group = i;
-                ImGui::PopID();
-            }
-            std::vector<int> order;
-            for (int i = 0; i < static_cast<int>(private_.size()); ++i) {
-                if (!private_[i].messages.empty()) order.push_back(i);
-            }
-            std::ranges::sort(order, [this](int a, int b) { return private_[a].messages.back().time > private_[b].messages.back().time; });
-            if (!order.empty()) {
-                const ImVec2 p = ImGui::GetCursorScreenPos();
-                const float w = ImGui::GetContentRegionAvail().x;
-                ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6 * f_, p.y + 3 * f_), ImVec2(p.x + w - 6 * f_, p.y + 3 * f_), ui::color::Hairline);
-                ImGui::Dummy(ImVec2(0, 6 * f_));
-            }
-            for (const int i : order) {
-                const PrivateChat& chat = private_[i];
-                const Contact* contact = FindFriend(chat.name);
-                ImGui::PushID("##private");
-                ImGui::PushID(i);
-                if (CompactItem("##chat", PartnerAvatar(contact), contact ? contact->DisplayName() : chat.name_utf8, chat.unread)) open_private = i;
-                ImGui::PopID();
-                ImGui::PopID();
-            }
-        }
+        if (ImGui::BeginChild("##compact", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar)) DrawChatIcons(open_group, open_private);
         ImGui::EndChild();
         if (open_group < 0 && open_private < 0) return;
         Expand();
         if (open_group >= 0) OpenChat(open_group);
         else OpenPrivate(open_private);
+    }
+
+    // The avatar column: every group chat and every private chat with messages. Reports the clicked one;
+    // the chat that is open is highlighted.
+    void DrawChatIcons(int& open_group, int& open_private)
+    {
+        std::scoped_lock lock(chat_mutex_);
+        for (int i = 0; i < static_cast<int>(groups_.size()); ++i) {
+            const GroupChat& g = groups_[i];
+            ImGui::PushID(i);
+            if (CompactItem("##group", Avatar{g.icon, g.color, ui::WithAlpha(g.color, 0.16f)}, TR(g.name), g.unread, open_chat_ == i)) open_group = i;
+            ImGui::PopID();
+        }
+        std::vector<int> order;
+        for (int i = 0; i < static_cast<int>(private_.size()); ++i) {
+            if (!private_[i].messages.empty()) order.push_back(i);
+        }
+        std::ranges::sort(order, [this](int a, int b) { return private_[a].messages.back().time > private_[b].messages.back().time; });
+        if (!order.empty()) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(p.x + 6 * f_, p.y + 3 * f_), ImVec2(p.x + w - 6 * f_, p.y + 3 * f_), ui::color::Hairline);
+            ImGui::Dummy(ImVec2(0, 6 * f_));
+        }
+        for (const int i : order) {
+            const PrivateChat& chat = private_[i];
+            const Contact* contact = FindFriend(chat.name);
+            ImGui::PushID("##private");
+            ImGui::PushID(i);
+            if (CompactItem("##chat", PartnerAvatar(contact), contact ? contact->DisplayName() : chat.name_utf8, chat.unread, open_private_ == i)) open_private = i;
+            ImGui::PopID();
+            ImGui::PopID();
+        }
     }
 
     void DrawFilterChips()
@@ -2034,7 +2197,7 @@ private:
         if (group >= 0) {
             const GroupChat& g = groups_[group];
             title = TR(g.name);
-            subtitle = g.prefix ? TR("Group chat") : TR("News from the game world");
+            subtitle = g.prefix ? TR("Group chat") : g.channel == kInfoChannel ? TR("Notices of the game") : TR("News from the game world");
             avatar = Avatar{g.icon, g.color, ui::WithAlpha(g.color, 0.16f)};
         }
         else {
@@ -2155,6 +2318,160 @@ private:
         e.own = me && *me && text::Widen(name) == me;
     }
 
+    // ---- Smileys: ":)" ":(" ":D" ":P" ":O" ";)" ":'(" "<3" are drawn as small faces inside the text.
+    // The UI font has no emoji (16 bit glyphs), so the faces are vector shapes.
+    struct RichPiece {
+        std::string text;
+        int face = -1;  // -1: text
+        ImVec2 off;
+    };
+    struct Rich {
+        std::vector<RichPiece> pieces;
+        ImVec2 size;
+    };
+
+    static int MatchFace(const std::string& s, size_t i, size_t& len)
+    {
+        struct Entry { const char* code; int face; };
+        static constexpr Entry kTable[] = {
+            {":-)", 0}, {":)", 0}, {"=)", 0}, {":-(", 1}, {":(", 1}, {":'(", 6},
+            {":-D", 2}, {":D", 2}, {":-P", 3}, {":P", 3}, {":-p", 3}, {":p", 3},
+            {":-O", 4}, {":O", 4}, {":-o", 4}, {":o", 4}, {";-)", 5}, {";)", 5}, {"<3", 7},
+        };
+        if (i > 0 && !std::isspace(static_cast<unsigned char>(s[i - 1])) && s[i - 1] != '(') return -1;
+        for (const Entry& e : kTable) {
+            const size_t n = std::strlen(e.code);
+            if (s.compare(i, n, e.code) != 0) continue;
+            const size_t after = i + n;
+            if (after < s.size() && std::isalnum(static_cast<unsigned char>(s[after]))) continue;
+            len = n;
+            return e.face;
+        }
+        return -1;
+    }
+
+    static bool HasFace(const std::string& s)
+    {
+        size_t len = 0;
+        for (size_t i = 0; i < s.size(); ++i) {
+            const char c = s[i];
+            if ((c == ':' || c == ';' || c == '=' || c == '<') && MatchFace(s, i, len) >= 0) return true;
+        }
+        return false;
+    }
+
+    static Rich LayoutRich(ImFont* font, float size, const std::string& s, float wrap)
+    {
+        Rich r;
+        const float line_h = font->CalcTextSizeA(size, FLT_MAX, 0, "A").y;
+        const float icon_w = size * 0.95f;
+        const float space_w = font->CalcTextSizeA(size, FLT_MAX, 0, " ").x;
+        float x = 0, y = 0, max_x = 0;
+        const auto newline = [&] { max_x = std::max(max_x, x); x = 0; y += line_h; };
+        size_t i = 0;
+        while (i < s.size()) {
+            if (s[i] == '\n') { newline(); ++i; continue; }
+            if (s[i] == ' ') { if (x > 0) x += space_w; ++i; continue; }
+            size_t len = 0;
+            const int face = (s[i] == ':' || s[i] == ';' || s[i] == '=' || s[i] == '<') ? MatchFace(s, i, len) : -1;
+            if (face >= 0) {
+                if (x > 0 && x + icon_w > wrap) newline();
+                r.pieces.push_back({std::string(), face, ImVec2(x, y)});
+                x += icon_w;
+                i += len;
+                continue;
+            }
+            size_t j = i;
+            while (j < s.size() && s[j] != ' ' && s[j] != '\n') ++j;
+            std::string word = s.substr(i, j - i);
+            i = j;
+            while (!word.empty()) {
+                float w = font->CalcTextSizeA(size, FLT_MAX, 0, word.c_str()).x;
+                if (x > 0 && x + w > wrap) { newline(); }
+                if (w > wrap) {
+                    // Word wider than the line: cut it by characters.
+                    size_t cut = 0;
+                    while (cut < word.size()) {
+                        size_t next = cut + 1;
+                        while (next < word.size() && (static_cast<unsigned char>(word[next]) & 0xC0) == 0x80) ++next;
+                        if (font->CalcTextSizeA(size, FLT_MAX, 0, word.substr(0, next).c_str()).x > wrap && cut > 0) break;
+                        cut = next;
+                    }
+                    r.pieces.push_back({word.substr(0, cut), -1, ImVec2(x, y)});
+                    word.erase(0, cut);
+                    newline();
+                    continue;
+                }
+                r.pieces.push_back({word, -1, ImVec2(x, y)});
+                x += w;
+                break;
+            }
+        }
+        max_x = std::max(max_x, x);
+        r.size = ImVec2(max_x, y + line_h);
+        return r;
+    }
+
+    static void DrawFace(ImDrawList* d, ImVec2 tl, float size, int face)
+    {
+        const float r = size * 0.43f;
+        const ImVec2 c(tl.x + size * 0.475f, tl.y + size * 0.55f);
+        const ImU32 ink = IM_COL32(70, 45, 10, 255);
+        const float th = std::max(1.0f, size * 0.08f);
+        if (face == 7) {
+            const ImU32 red = IM_COL32(225, 50, 70, 255);
+            const float h = r * 0.55f;
+            d->AddCircleFilled(ImVec2(c.x - h * 0.8f, c.y - h * 0.5f), h, red);
+            d->AddCircleFilled(ImVec2(c.x + h * 0.8f, c.y - h * 0.5f), h, red);
+            d->AddTriangleFilled(ImVec2(c.x - h * 1.7f, c.y - h * 0.2f), ImVec2(c.x + h * 1.7f, c.y - h * 0.2f), ImVec2(c.x, c.y + r * 0.95f), red);
+            return;
+        }
+        d->AddCircleFilled(c, r, IM_COL32(255, 204, 51, 255));
+        d->AddCircle(c, r, IM_COL32(190, 130, 20, 255), 0, std::max(1.0f, size * 0.05f));
+        const ImVec2 el(c.x - r * 0.38f, c.y - r * 0.25f);
+        const ImVec2 er(c.x + r * 0.38f, c.y - r * 0.25f);
+        const float dot = r * 0.14f;
+        if (face == 5) {
+            d->AddLine(ImVec2(er.x - dot * 1.6f, er.y), ImVec2(er.x + dot * 1.6f, er.y), ink, th);
+        } else {
+            d->AddCircleFilled(er, dot, ink);
+        }
+        d->AddCircleFilled(el, dot, ink);
+        const auto arc = [&](ImVec2 mid, float rad, float a0, float a1) {
+            d->PathArcTo(mid, rad, a0, a1, 10);
+            d->PathStroke(ink, th, 0);
+        };
+        constexpr float kPi = 3.14159265f;
+        switch (face) {
+        case 0:
+        case 5: arc(ImVec2(c.x, c.y + r * 0.05f), r * 0.55f, 0.2f * kPi, 0.8f * kPi); break;
+        case 1: arc(ImVec2(c.x, c.y + r * 0.7f), r * 0.45f, 1.2f * kPi, 1.8f * kPi); break;
+        case 6:
+            arc(ImVec2(c.x, c.y + r * 0.7f), r * 0.45f, 1.2f * kPi, 1.8f * kPi);
+            d->AddCircleFilled(ImVec2(el.x - dot, el.y + r * 0.45f), dot * 1.2f, IM_COL32(80, 160, 255, 255));
+            break;
+        case 2:
+            d->PathArcTo(ImVec2(c.x, c.y + r * 0.12f), r * 0.55f, 0.0f, kPi, 10);
+            d->PathFillConvex(ink);
+            break;
+        case 3:
+            arc(ImVec2(c.x, c.y + r * 0.05f), r * 0.55f, 0.2f * kPi, 0.8f * kPi);
+            d->AddRectFilled(ImVec2(c.x + r * 0.05f, c.y + r * 0.42f), ImVec2(c.x + r * 0.4f, c.y + r * 0.85f), IM_COL32(240, 90, 110, 255), r * 0.17f);
+            break;
+        case 4: d->AddCircleFilled(ImVec2(c.x, c.y + r * 0.45f), r * 0.22f, ink); break;
+        default: break;
+        }
+    }
+
+    static void DrawRich(ImDrawList* d, ImFont* font, float size, ImVec2 origin, const Rich& r, ImU32 color)
+    {
+        for (const RichPiece& p : r.pieces) {
+            const ImVec2 at(origin.x + p.off.x, origin.y + p.off.y);
+            if (p.face >= 0) DrawFace(d, at, size, p.face);
+            else d->AddText(font, size, at, color, p.text.c_str());
+        }
+    }
+
     // `names`: show the sender above the first bubble of a run (group chats; a private chat has
     // only one partner).
     void DrawMessages(std::deque<ChatEntry>& messages, ImU32 accent_color, bool names, const char* empty, bool split_sender = false, bool tint = true)
@@ -2256,16 +2573,20 @@ private:
             const std::string shown = text.empty() ? "..." : (e.builds.empty() ? text : e.shown);
             const std::string time = stamps ? Time(e.time) : std::string();
             const float wrap = max_bubble - pad.x * 2;
-            const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, wrap, shown.c_str());
-            // Skill bar of every build link: 8 icons in a row below the text.
-            const float gap = 2 * f_;
-            const float icon = std::min(28 * f_, (wrap - 7 * gap) / 8);
-            const float bar_w = 8 * icon + 7 * gap;
-            const float bars_h = e.builds.empty() ? 0.0f : static_cast<float>(e.builds.size()) * (icon + gap) + 2 * f_;
+            Rich rich;
+            if (!shown.empty() && HasFace(shown)) rich = LayoutRich(font, size, shown, wrap);
+            const bool has_rich = !rich.pieces.empty();
+            const ImVec2 ts = shown.empty() ? ImVec2(0, 0) : (has_rich ? rich.size : font->CalcTextSizeA(size, FLT_MAX, wrap, shown.c_str()));
+            // Build card of every build link below the text: profession, attributes, 8 skills with names.
+            const float card_w = std::min(wrap, 4 * 84 * f_);
+            const float gap = 4 * f_;
+            float bars_h = 0.0f;
+            for (const auto& card : e.builds) bars_h += build_card::Height(card, font, small_size, f_, card_w) + gap + ImGui::GetFrameHeight() + gap;
+            if (!e.builds.empty()) bars_h += 2 * f_;
             const ImVec2 time_size = font->CalcTextSizeA(small_size, FLT_MAX, 0, time.c_str());
             const float name_w = show_name ? bold->CalcTextSizeA(small_size, FLT_MAX, 0, e.sender.c_str()).x : 0.0f;
             const float name_h = show_name ? small_size + 3 * f_ : 0.0f;
-            const float content_w = std::max({ts.x, name_w, time_size.x, e.builds.empty() ? 0.0f : bar_w});
+            const float content_w = std::max({ts.x, name_w, time_size.x, e.builds.empty() ? 0.0f : card_w});
             const float bw = std::min(max_bubble, content_w + pad.x * 2);
             const float bh = pad.y + name_h + ts.y + bars_h + stamp_h + pad.y;
             const float top = pos.y + (first_of_run ? 6 * f_ : 2 * f_);
@@ -2284,16 +2605,13 @@ private:
                 draw->AddText(bold, small_size, ImVec2(b0.x + pad.x, y), cs.colored_names ? SenderColor(e.sender) : ui::color::TextSecondary, e.sender.c_str());
                 y += name_h;
             }
-            draw->AddText(font, size, ImVec2(b0.x + pad.x, y), text_color, shown.c_str(), nullptr, wrap);
-            y += ts.y + 2 * f_;
-            for (const auto& skills : e.builds) {
-                for (size_t k = 0; k < 8; ++k) {
-                    const ImVec2 a(b0.x + pad.x + static_cast<float>(k) * (icon + gap), y);
-                    const ImVec2 b(a.x + icon, a.y + icon);
-                    if (skills[k] == 0) draw->AddRect(a, b, IM_COL32(255, 255, 255, 50));
-                    else skill_icons::Draw(draw, skills[k], a, b);
-                }
-                y += icon + gap;
+            if (has_rich) DrawRich(draw, font, size, ImVec2(b0.x + pad.x, y), rich, text_color);
+            else if (!shown.empty()) draw->AddText(font, size, ImVec2(b0.x + pad.x, y), text_color, shown.c_str(), nullptr, wrap);
+            y += ts.y + (shown.empty() ? 0.0f : 2 * f_);
+            for (const auto& card : e.builds) {
+                build_card::Draw(draw, ImVec2(b0.x + pad.x, y), card, font, small_size, f_, card_w, text_color);
+                y += build_card::Height(card, font, small_size, f_, card_w) + gap;
+                y += DrawBuildButtons(card, ImVec2(b0.x + pad.x, y), card_w, f_) + gap;
             }
             if (!e.builds.empty()) y += 2 * f_;
             if (stamps) draw->AddText(font, small_size, ImVec2(b1.x - pad.x - time_size.x, y), ui::WithAlpha(ui::color::Text, 0.55f), time.c_str());
@@ -2599,9 +2917,10 @@ private:
     bool focus_name_ = false;
 
     // Group chats: filled on the game thread, drawn on the render thread.
-    std::array<GroupChat, 6> groups_;
+    std::array<GroupChat, 7> groups_;
     dungeonfinder::DungeonPanel dungeon_;
     TradePanel trade_;
+    ChatFilterPanel chat_filter_;
     std::atomic<bool> show_dungeons_{false};
     std::atomic<bool> show_trade_{false};
     std::mutex chat_mutex_;

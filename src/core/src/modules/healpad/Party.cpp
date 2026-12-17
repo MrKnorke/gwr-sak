@@ -1,5 +1,7 @@
 #include "Party.h"
 
+#include "../../game/MinionWindow.h"
+
 #include <GWCA/Constants/Constants.h>
 #include <GWCA/Context/WorldContext.h>
 #include <GWCA/GameEntities/Party.h>
@@ -141,6 +143,29 @@ const std::optional<Layout>& Bars()
         g_layout = CurrentInstance() == Instance::Loading ? std::nullopt : Read();
     }
     return g_layout;
+}
+
+std::optional<Layout> ExtraBars()
+{
+    const auto rows = core::minion_window::Rows();
+    if (rows.empty()) return std::nullopt;
+    Layout layout;
+    std::vector<layout::BarRect> rects;
+    for (const auto& r : rows) {
+        layout.bars.push_back({r.agent_id, {r.x, r.y, r.w, r.h}, true});
+        rects.push_back({r.x, r.y, r.w, r.h});
+    }
+    layout.area = layout::BarRect{rects.front().x, rects.front().y, rects.front().w, rects.front().h};
+    float x1 = layout.area.x + layout.area.w, y1 = layout.area.y + layout.area.h;
+    for (const auto& r : rects) {
+        layout.area.x = std::min(layout.area.x, r.x);
+        layout.area.y = std::min(layout.area.y, r.y);
+        x1 = std::max(x1, r.x + r.w);
+        y1 = std::max(y1, r.y + r.h);
+    }
+    layout.area.w = x1 - layout.area.x;
+    layout.area.h = y1 - layout.area.y;
+    return layout;
 }
 
 Instance CurrentInstance()

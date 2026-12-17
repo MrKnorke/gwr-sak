@@ -14,6 +14,7 @@
 #include <cmath>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <ShObjIdl.h>
 
 #include <algorithm>
 #include <format>
@@ -24,7 +25,8 @@ namespace gwr::launcher {
 namespace {
 constexpr auto kSaveDelay = std::chrono::milliseconds(300);
 constexpr auto kPollInterval = std::chrono::milliseconds(1000);
-constexpr auto kAutoInjectDelay = std::chrono::seconds(5);
+constexpr auto kAutoInjectDelay = std::chrono::milliseconds(0);
+constexpr auto kFastPollInterval = std::chrono::milliseconds(200);
 
 float Scale()
 {
@@ -56,6 +58,39 @@ void EndCard()
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     ImGui::Spacing();
+}
+
+// Folder picker (Vista dialog); empty when cancelled.
+std::filesystem::path PickFolder(const wchar_t* title)
+{
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    std::filesystem::path result;
+    IFileOpenDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dialog->SetTitle(title);
+        if (SUCCEEDED(dialog->Show(GetActiveWindow()))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&item))) {
+                PWSTR path = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                    result = path;
+                    CoTaskMemFree(path);
+                }
+                item->Release();
+            }
+        }
+        dialog->Release();
+    }
+    if (SUCCEEDED(init)) CoUninitialize();
+    return result;
+}
+
+std::string FormatGb(std::uint64_t bytes)
+{
+    return std::format("{:.1f} GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
 }
 
 std::string FormatStarted(std::chrono::system_clock::time_point t)
@@ -164,7 +199,7 @@ void LauncherApp::Poll()
 {
     const auto now = Clock::now();
     if (now < next_poll_) return;
-    next_poll_ = now + kPollInterval;
+    next_poll_ = now + (waiting_for_game_ ? kFastPollInterval : kPollInterval);
 
     if (!dirty_) {
         const auto stamp = FileStamp(profile_path_);
@@ -172,6 +207,7 @@ void LauncherApp::Poll()
     }
 
     clients_ = FindGameProcesses(kCoreDllName);
+    waiting_for_game_ = std::ranges::any_of(clients_, [](const GameProcess& c) { return !c.injected; });
     std::erase_if(first_seen_, [&](const auto& kv) {
         return std::ranges::none_of(clients_, [&](const GameProcess& p) { return p.pid == kv.first; });
     });
@@ -217,6 +253,15 @@ void LauncherApp::CollectFinishedActions()
         Notify(result.message, result.ok ? ui::color::Success : ui::color::Warning);
         next_poll_ = Clock::now();
     }
+    if (copy_.valid() && copy_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto result = copy_.get();
+        if (result.ok && copy_job_) {
+            profile_.launcher.extra_gw_paths.push_back(text::Narrow(copy_job_->copied_exe.wstring()));
+            MarkDirty();
+        }
+        copy_job_.reset();
+        Notify(result.message, result.ok ? ui::color::Success : ui::color::Error);
+    }
 }
 
 void LauncherApp::Notify(std::string text, ImU32 color)
@@ -249,15 +294,69 @@ void LauncherApp::BrowseGamePath()
     MarkDirty();
 }
 
-void LauncherApp::LaunchGame()
+void LauncherApp::BrowseExtraGwPath()
 {
-    const std::filesystem::path exe(text::Widen(profile_.launcher.gw_path));
+    wchar_t file[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = GetActiveWindow();
+    ofn.lpstrFilter = L"Guild Wars (Gw.exe)\0Gw.exe\0Programs (*.exe)\0*.exe\0";
+    ofn.lpstrFile = file;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Select Gw.exe";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetOpenFileNameW(&ofn)) return;
+    const auto before = GwInstallPaths(profile_).size();
+    profile_.launcher.extra_gw_paths.push_back(text::Narrow(file));
+    if (GwInstallPaths(profile_).size() == before) {
+        profile_.launcher.extra_gw_paths.pop_back();
+        Notify(TR("This Guild Wars folder is already in the list"), ui::color::Warning);
+        return;
+    }
+    MarkDirty();
+}
+
+void LauncherApp::StartCopyInstall()
+{
+    if (copy_.valid()) return;
+    const std::filesystem::path source(text::Widen(profile_.launcher.gw_path));
+    std::error_code ec;
+    if (source.empty() || !std::filesystem::is_regular_file(source, ec)) {
+        Notify(TR("Gw.exe not found, check the path"), ui::color::Error);
+        return;
+    }
+    const auto target = PickFolder(text::Widen(TR("Folder for the copy of Guild Wars")).c_str());
+    if (target.empty()) return;
+    copy_job_ = std::make_shared<CopyJob>();
+    copy_ = std::async(std::launch::async, [source, target, job = copy_job_] {
+        return CopyGwInstall(source, target, job->progress, job->copied_exe);
+    });
+    Notify(TR("Copying Guild Wars..."), ui::color::Info);
+}
+
+void LauncherApp::LaunchGame(std::optional<std::filesystem::path> chosen)
+{
+    if (launch_.valid()) return;
+    std::filesystem::path exe = chosen.value_or(std::filesystem::path(text::Widen(profile_.launcher.gw_path)));
+    // Multilaunch: Play takes the first Guild Wars folder that has no running client (Gw.dat is locked per client).
+    if (!chosen && profile_.launcher.multi_launch && IsInstallRunning(exe, clients_)) {
+        const auto free = PickFreeInstall(profile_, clients_);
+        if (!free) {
+            Notify(TR("Every Guild Wars folder already runs a client. Add another folder under Multilaunch (or copy it there)."),
+                   ui::color::Warning);
+            return;
+        }
+        exe = *free;
+    }
     std::error_code ec;
     if (exe.empty() || !std::filesystem::is_regular_file(exe, ec)) {
         Notify(TR("Gw.exe not found, check the path"), ui::color::Error);
         return;
     }
-    if (launch_.valid()) return;
+    if (profile_.launcher.multi_launch && IsInstallRunning(exe, clients_)) {
+        Notify(TR("A client of this Guild Wars folder is already running: Gw.dat can only be used by one client."), ui::color::Warning);
+        return;
+    }
     // Runs off the UI thread: loading gMod and the dll plugins into the suspended game can take a moment.
     launch_ = std::async(std::launch::async, [exe, profile = profile_] {
         return LaunchGameWithPlugins(exe, profile);
@@ -552,8 +651,74 @@ void LauncherApp::DrawClients()
                TR("While this window is open, GWR SAK starts in every Guild Wars client a few seconds after it appears."));
         option("close", TR("Close launcher after start"), &profile_.launcher.close_after_inject,
                TR("Like the old toolbox launcher: start GWR SAK, then close this window."));
+        option("multi", TR("Multilaunch"), &profile_.launcher.multi_launch,
+               TR("Play can start several Guild Wars clients at once: the single-instance check of Gw.exe is patched before the game runs, like GW Launcher does. Every client that runs at the same time needs its own Guild Wars folder, because Gw.dat is locked by the client using it."));
+        if (profile_.launcher.multi_launch) DrawMultiLaunch();
     }
     EndCard();
+}
+
+void LauncherApp::DrawMultiLaunch()
+{
+    const float s = Scale();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    ImGui::PushFont(ui::GetFonts().bold, 0.0f);
+    ImGui::TextUnformatted(TR("Guild Wars folders"));
+    ImGui::PopFont();
+
+    const auto installs = GwInstallPaths(profile_);
+    if (installs.empty()) ui::TextSecondary("%s", TR("Set the path to Gw.exe first"));
+    const float button = ImGui::GetFrameHeight();
+    std::optional<std::string> remove;
+    std::error_code ec;
+    for (std::size_t i = 0; i < installs.size(); ++i) {
+        const auto& exe = installs[i];
+        ImGui::PushID(static_cast<int>(i));
+        const bool exists = std::filesystem::is_regular_file(exe, ec);
+        const bool running = IsInstallRunning(exe, clients_);
+        const bool is_main = i == 0 && !profile_.launcher.gw_path.empty();
+        const auto folder = text::Narrow(exe.parent_path().filename().wstring());
+        const ImU32 dot = !exists ? ui::color::Error : running ? ui::color::Success : ui::color::TextMuted;
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::BeginGroup();
+        ui::StatusDot(dot, folder.empty() ? text::Narrow(exe.wstring()).c_str() : folder.c_str());
+        ui::TextSecondary("%s", !exists ? TR("Gw.exe not found") : running ? TR("client running") : is_main ? TR("main folder, free") : TR("free"));
+        ImGui::EndGroup();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text::Narrow(exe.wstring()).c_str());
+
+        ImGui::SameLine(right - button * (is_main ? 1 : 2) - ImGui::GetStyle().ItemSpacing.x * (is_main ? 0 : 1));
+        ImGui::BeginDisabled(!exists || running || launch_.valid());
+        if (ui::IconButton("##play", "play", button, TR("Start Guild Wars from this folder"))) LaunchGame(exe);
+        ImGui::EndDisabled();
+        if (!is_main) {
+            ImGui::SameLine();
+            if (ui::IconButton("##remove", "trash", button, TR("Remove from the list (the folder stays on disk)"))) remove = text::Narrow(exe.wstring());
+        }
+        ImGui::PopID();
+    }
+    if (remove) {
+        const auto key = std::filesystem::path(text::Widen(*remove));
+        std::erase_if(profile_.launcher.extra_gw_paths, [&](const std::string& p) {
+            return std::filesystem::path(text::Widen(p)) == key;
+        });
+        MarkDirty();
+    }
+
+    const float w = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    if (ui::SecondaryButton(TR("Add folder"), "plus", ImVec2(w, 0))) BrowseExtraGwPath();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Add the Gw.exe of another Guild Wars folder (e.g. a copy of the game folder)."));
+    ImGui::SameLine();
+    if (copy_.valid() && copy_job_) {
+        const auto total = copy_job_->progress.total.load();
+        const auto done = copy_job_->progress.done.load();
+        const float fraction = total ? static_cast<float>(static_cast<double>(done) / static_cast<double>(total)) : 0.0f;
+        ImGui::ProgressBar(fraction, ImVec2(w, ImGui::GetFrameHeight()), (FormatGb(done) + " / " + FormatGb(total)).c_str());
+    }
+    else {
+        if (ui::SecondaryButton(TR("Copy folder"), "folder", ImVec2(w, 0), !profile_.launcher.gw_path.empty())) StartCopyInstall();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", TR("Copies Gw.exe and Gw.dat of the main folder into a folder you pick and adds it to the list. Close the client of the main folder first: its Gw.dat is locked while it runs."));
+    }
 }
 
 void LauncherApp::DrawBarCard()

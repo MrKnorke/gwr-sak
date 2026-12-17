@@ -1,6 +1,7 @@
 #include "GameApi.h"
 
 #include <GWCA/Constants/Constants.h>
+#include <GWCA/Context/PreGameContext.h>
 #include <GWCA/GameEntities/Map.h>
 #include <GWCA/Managers/AgentMgr.h>
 #include <GWCA/Managers/MapMgr.h>
@@ -23,6 +24,11 @@ bool IsMapReady()
            GW::Agents::GetControlledCharacterId() != 0;
 }
 
+bool IsPreGame()
+{
+    return GW::GetPreGameContext() != nullptr;
+}
+
 bool IsPvP()
 {
     const auto* info = GW::Map::GetMapInfo();
@@ -34,6 +40,13 @@ bool GameplayAllowed()
     return IsMapReady() && !IsPvP();
 }
 
+bool InPreSearing()
+{
+    if (!IsMapReady()) return false;
+    const auto* info = GW::Map::GetMapInfo(GW::Map::GetMapID());
+    return info && info->region == GW::Region_Presearing;
+}
+
 uint32_t MapId()
 {
     return static_cast<uint32_t>(GW::Map::GetMapID());
@@ -42,6 +55,11 @@ uint32_t MapId()
 bool ShouldDrawOverlay()
 {
     return GW::UI::GetIsUIDrawn() && !GW::UI::GetIsShiftScreenShot() && !GW::Map::GetIsInCinematic();
+}
+
+bool IsWorldMapShowing()
+{
+    return GW::UI::GetIsWorldMapShowing();
 }
 
 std::string StatusText()

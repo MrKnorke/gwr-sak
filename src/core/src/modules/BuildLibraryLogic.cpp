@@ -76,12 +76,39 @@ struct MetaFile {
     int version = 1;
     std::map<std::string, MetaEntry> builds;
 };
+
+struct TeamFileMember {
+    std::string name;
+    std::string code;
+    std::vector<std::string> pcons;
+};
+
+struct TeamFile {
+    int version = 1;
+    bool numbered = true;
+    std::vector<TeamFileMember> builds;
+};
+
+struct HeroFileMember {
+    uint32_t hero_id = 1;
+    std::string code;
+    int behavior = 1;
+    std::string nickname;
+};
+
+struct HeroFile {
+    int version = 1;
+    int mode = 0;
+    std::vector<HeroFileMember> heroes;
+};
 }
 
 namespace {
 
 using meta_types::MetaEntry;
 using meta_types::MetaFile;
+using meta_types::TeamFile;
+using meta_types::HeroFile;
 
 constexpr std::pair<Flag, const char*> kFlagNames[] = {{kPvE, "pve"}, {kPvP, "pvp"}, {kHero, "hero"}};
 constexpr std::pair<Status, const char*> kStatusNames[] = {{kFavorite, "favorite"}, {kMeta, "meta"}, {kTesting, "testing"}};
@@ -149,6 +176,20 @@ bool IsBuildFile(const fs::directory_entry& entry)
     return text::ToLowerAscii(ToUtf8(entry.path().extension())) == ".txt";
 }
 
+bool IsTeamFile(const fs::directory_entry& entry)
+{
+    std::error_code ec;
+    if (!entry.is_regular_file(ec)) return false;
+    return text::ToLowerAscii(ToUtf8(entry.path().extension())) == kTeamExtension;
+}
+
+bool IsHeroTeamFile(const fs::directory_entry& entry)
+{
+    std::error_code ec;
+    if (!entry.is_regular_file(ec)) return false;
+    return text::ToLowerAscii(ToUtf8(entry.path().extension())) == kHeroTeamExtension;
+}
+
 MetaFile LoadMeta(const fs::path& folder)
 {
     MetaFile meta;
@@ -189,6 +230,28 @@ Folder ReadFolder(const fs::path& path, const std::string& name)
         std::error_code dir_ec;
         if (entry.is_directory(dir_ec)) {
             folder.folders.push_back(ReadFolder(entry.path(), ToUtf8(entry.path().filename())));
+            continue;
+        }
+        if (IsTeamFile(entry)) {
+            TeamFile file;
+            if (!json::ReadFile(entry.path(), file)) continue;
+            TeamBuild team;
+            team.file = ToUtf8(entry.path().filename());
+            team.name = ToUtf8(entry.path().stem());
+            team.numbered = file.numbered;
+            for (auto& m : file.builds) team.members.push_back({std::move(m.name), std::move(m.code), std::move(m.pcons)});
+            folder.teams.push_back(std::move(team));
+            continue;
+        }
+        if (IsHeroTeamFile(entry)) {
+            HeroFile file;
+            if (!json::ReadFile(entry.path(), file)) continue;
+            HeroTeam team;
+            team.file = ToUtf8(entry.path().filename());
+            team.name = ToUtf8(entry.path().stem());
+            team.mode = std::clamp(file.mode, 0, 2);
+            for (auto& m : file.heroes) team.members.push_back({m.hero_id, std::move(m.code), std::clamp(m.behavior, 0, 2), std::move(m.nickname)});
+            folder.hero_teams.push_back(std::move(team));
             continue;
         }
         if (!IsBuildFile(entry)) continue;
@@ -234,6 +297,8 @@ Folder ReadFolder(const fs::path& path, const std::string& name)
     auto by_name = [](const auto& a, const auto& b) { return text::ToLowerAscii(a.name) < text::ToLowerAscii(b.name); };
     std::ranges::sort(folder.folders, by_name);
     std::ranges::sort(folder.builds, by_name);
+    std::ranges::sort(folder.teams, by_name);
+    std::ranges::sort(folder.hero_teams, by_name);
     return folder;
 }
 
@@ -270,6 +335,7 @@ std::optional<Template> ParseTemplate(std::string_view code)
 
 bool Matches(const Build& build, const Filter& filter, const SkillNames& skill_names)
 {
+    if (!(filter.kinds & kKindBuild)) return false;
     if (filter.main_mask && !(build.valid && (filter.main_mask >> build.primary & 1))) return false;
     if (filter.second_mask && !(build.valid && (filter.second_mask >> build.secondary & 1))) return false;
     if (filter.flags && !(build.flags & filter.flags)) return false;
@@ -301,17 +367,114 @@ bool Matches(const Build& build, const Filter& filter, const SkillNames& skill_n
     return true;
 }
 
-int CountMatches(const Folder& folder, const Filter& filter, const SkillNames& skill_names)
+bool MatchesTeam(const TeamBuild& team, const Filter& filter, const SkillNames& skill_names)
+{
+    if (!(filter.kinds & kKindTeam)) return false;
+    if (filter.flags || filter.status) return false;
+    if (!filter.Active()) return true;
+    Filter members = filter;
+    members.text.clear();
+    members.kinds = kKindBuild;  // the members are matched as builds, whatever view is shown
+    std::vector<Build> parsed;
+    for (const auto& m : team.members) {
+        Build b;
+        b.name = m.name;
+        b.code = m.code;
+        if (const auto t = ParseTemplate(m.code)) {
+            b.valid = true;
+            b.primary = t->primary;
+            b.secondary = t->secondary;
+            b.skills = t->skills;
+        }
+        parsed.push_back(std::move(b));
+    }
+    if (members.main_mask || members.second_mask) {
+        // Each profession group must be met by some member (not necessarily the same one).
+        Filter main_only = members, second_only = members;
+        main_only.second_mask = 0;
+        second_only.main_mask = 0;
+        const bool main_ok = !members.main_mask || std::ranges::any_of(parsed, [&](const Build& b) { return Matches(b, main_only); });
+        const bool second_ok = !members.second_mask || std::ranges::any_of(parsed, [&](const Build& b) { return Matches(b, second_only); });
+        if (!main_ok || !second_ok) return false;
+    }
+    if (filter.text.empty()) return true;
+    // Every word must be in the team name or in one member (name or skill).
+    Build whole;
+    whole.name = team.name;
+    const auto text = text::ToLowerAscii(filter.text);
+    size_t pos = 0;
+    while (pos < text.size()) {
+        const auto start = text.find_first_not_of(' ', pos);
+        if (start == std::string::npos) break;
+        auto end = text.find(' ', start);
+        if (end == std::string::npos) end = text.size();
+        Filter word;
+        word.text = text.substr(start, end - start);
+        pos = end;
+        bool found = Matches(whole, word, skill_names);
+        for (size_t i = 0; !found && i < parsed.size(); ++i) found = Matches(parsed[i], word, skill_names);
+        if (!found) return false;
+    }
+    return true;
+}
+
+bool MatchesHeroTeam(const HeroTeam& team, const Filter& filter, const SkillNames& skill_names, const HeroNames& hero_names)
+{
+    if (!(filter.kinds & kKindHeroTeam)) return false;
+    // Same rules as a team build; the heroes' names count as member names.
+    TeamBuild as_team;
+    as_team.name = team.name;
+    for (const auto& m : team.members) as_team.members.push_back({hero_names ? std::string(hero_names(m.hero_id)) : std::string(), m.code, {}});
+    Filter f = filter;
+    f.kinds |= kKindTeam;
+    return MatchesTeam(as_team, f, skill_names);
+}
+
+std::vector<uint32_t> AssignHeroes(const std::vector<int>& primaries, const std::vector<uint32_t>& taken,
+                                   const std::vector<uint32_t>& candidates, const HeroPrimary& hero_primary)
+{
+    std::vector<uint32_t> used = taken;
+    const auto is_used = [&](uint32_t id) { return std::ranges::find(used, id) != used.end(); };
+    std::vector<uint32_t> result(primaries.size(), 0);
+    // First everybody who has a hero of the same profession, so a fallback never takes that hero away.
+    if (hero_primary) {
+        for (size_t i = 0; i < primaries.size(); ++i) {
+            if (primaries[i] <= 0) continue;
+            for (const auto id : candidates) {
+                if (!is_used(id) && hero_primary(id) == primaries[i]) {
+                    result[i] = id;
+                    used.push_back(id);
+                    break;
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < primaries.size(); ++i) {
+        if (result[i]) continue;
+        for (const auto id : candidates) {
+            if (!is_used(id)) {
+                result[i] = id;
+                used.push_back(id);
+                break;
+            }
+        }
+    }
+    return result;
+}
+
+int CountMatches(const Folder& folder, const Filter& filter, const SkillNames& skill_names, const HeroNames& hero_names)
 {
     int n = 0;
     for (const auto& b : folder.builds) n += Matches(b, filter, skill_names) ? 1 : 0;
-    for (const auto& f : folder.folders) n += CountMatches(f, filter, skill_names);
+    for (const auto& t : folder.teams) n += MatchesTeam(t, filter, skill_names) ? 1 : 0;
+    for (const auto& h : folder.hero_teams) n += MatchesHeroTeam(h, filter, skill_names, hero_names) ? 1 : 0;
+    for (const auto& f : folder.folders) n += CountMatches(f, filter, skill_names, hero_names);
     return n;
 }
 
 int CountBuilds(const Folder& folder)
 {
-    int n = static_cast<int>(folder.builds.size());
+    int n = static_cast<int>(folder.builds.size() + folder.teams.size() + folder.hero_teams.size());
     for (const auto& f : folder.folders) n += CountBuilds(f);
     return n;
 }
@@ -395,14 +558,21 @@ Result Library::CreateFolder(const fs::path& parent, std::string_view name)
     return Rescan();
 }
 
-// "<name>.txt" if free in `dir`, otherwise "<name> (2).txt", "<name> (3).txt", ...
+static std::string FileExtension(const std::string& file)
+{
+    const auto dot = file.rfind('.');
+    return dot == std::string::npos ? std::string(".txt") : file.substr(dot);
+}
+
+// "<name>.txt" if free in `dir`, otherwise "<name> (2).txt", "<name> (3).txt", ... (same for other extensions)
 static std::string UniqueFile(const fs::path& dir, const std::string& file)
 {
     std::error_code ec;
     if (!fs::exists(dir / FromUtf8(file), ec)) return file;
-    const auto stem = file.substr(0, file.size() >= 4 ? file.size() - 4 : file.size());
+    const auto ext = FileExtension(file);
+    const auto stem = file.substr(0, file.size() >= ext.size() ? file.size() - ext.size() : file.size());
     for (int n = 2;; ++n) {
-        auto candidate = stem + " (" + std::to_string(n) + ").txt";
+        auto candidate = stem + " (" + std::to_string(n) + ")" + ext;
         if (!fs::exists(dir / FromUtf8(candidate), ec)) return candidate;
     }
 }
@@ -422,6 +592,49 @@ Result Library::AddBuild(const fs::path& folder, std::string_view name, std::str
     out << trimmed;
     out.close();
     if (!out) return {false, "cannot write"};
+    return Rescan();
+}
+
+Result Library::SaveTeam(const fs::path& folder, const std::string& old_file, const TeamBuild& team)
+{
+    const auto clean = SanitizeName(team.name);
+    if (clean.empty()) return {false, "invalid name"};
+    const std::string wanted = clean + kTeamExtension;
+    std::string file = wanted;
+    if (old_file.empty() || old_file != wanted) file = UniqueFile(folder, wanted);
+    const auto path = folder / FromUtf8(file);
+    if (!IsInside(root_, path)) return {false, "outside of the template folder"};
+    if (!old_file.empty() && old_file != file) {
+        std::error_code ec;
+        fs::rename(folder / FromUtf8(old_file), path, ec);
+        if (ec) return {false, ec.message()};
+    }
+    TeamFile out;
+    out.numbered = team.numbered;
+    for (const auto& m : team.members) out.builds.push_back({m.name, m.code, m.pcons});
+    if (!json::WriteFile(path, out)) return {false, "cannot write"};
+    return Rescan();
+}
+
+Result Library::SaveHeroTeam(const fs::path& folder, const std::string& old_file, const HeroTeam& team)
+{
+    const auto clean = SanitizeName(team.name);
+    if (clean.empty()) return {false, "invalid name"};
+    if (team.members.empty() || team.members.size() > kMaxHeroTeamMembers) return {false, "a hero team needs 1 to 7 heroes"};
+    const std::string wanted = clean + kHeroTeamExtension;
+    std::string file = wanted;
+    if (old_file.empty() || old_file != wanted) file = UniqueFile(folder, wanted);
+    const auto path = folder / FromUtf8(file);
+    if (!IsInside(root_, path)) return {false, "outside of the template folder"};
+    if (!old_file.empty() && old_file != file) {
+        std::error_code ec;
+        fs::rename(folder / FromUtf8(old_file), path, ec);
+        if (ec) return {false, ec.message()};
+    }
+    HeroFile out;
+    out.mode = std::clamp(team.mode, 0, 2);
+    for (const auto& m : team.members) out.heroes.push_back({m.hero_id, m.code, std::clamp(m.behavior, 0, 2), m.nickname});
+    if (!json::WriteFile(path, out)) return {false, "cannot write"};
     return Rescan();
 }
 
@@ -481,7 +694,7 @@ Result Library::RenameBuild(const fs::path& folder, const std::string& file, std
 {
     const auto clean = SanitizeName(new_name);
     if (clean.empty()) return {false, "invalid name"};
-    const auto wanted = clean + ".txt";
+    const auto wanted = clean + FileExtension(file);
     if (wanted == file) return {};
     const auto new_file = UniqueFile(folder, wanted);
     const auto from = folder / FromUtf8(file);

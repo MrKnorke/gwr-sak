@@ -58,12 +58,50 @@ struct Build {
     std::string hero_nickname;  // set as the hero's nickname when the build is loaded to a hero
 };
 
+// A team build: several named template codes saved together in one "<name>.gwrteam" file.
+struct TeamMember {
+    std::string name;
+    std::string code;
+    std::vector<std::string> pcons;  // pcons (ids of the Pcons module) switched on when this build is loaded
+};
+
+struct TeamBuild {
+    std::string name;  // file name without ".gwrteam"
+    std::string file;  // file name with ".gwrteam"
+    bool numbered = true;  // members are numbered when posted and shown
+    std::vector<TeamMember> members;
+};
+
+inline constexpr const char* kTeamExtension = ".gwrteam";
+
+// A hero team: up to 7 heroes with their template code and behaviour, saved as "<name>.gwrhero".
+inline constexpr const char* kHeroTeamExtension = ".gwrhero";
+inline constexpr size_t kMaxHeroTeamMembers = 7;
+
+struct HeroMember {
+    uint32_t hero_id = 1;
+    std::string code;  // may be empty: hero is added without a template
+    int behavior = 1;  // 0 fight, 1 guard, 2 avoid combat
+    std::string nickname;  // set as the hero's nickname when the team is loaded (empty = leave)
+};
+
+struct HeroTeam {
+    std::string name;  // file name without ".gwrhero"
+    std::string file;  // file name with ".gwrhero"
+    int mode = 0;      // 0 keep, 1 normal, 2 hard
+    std::vector<HeroMember> members;
+};
+
 struct Folder {
     std::string name;
     std::filesystem::path path;
     std::vector<Folder> folders;
     std::vector<Build> builds;
+    std::vector<TeamBuild> teams;
+    std::vector<HeroTeam> hero_teams;
 };
+
+enum Kind : uint8_t { kKindBuild = 1, kKindTeam = 2, kKindHeroTeam = 4 };
 
 // What the filter bar selects. Within a group any choice matches, all groups must match.
 struct Filter {
@@ -72,17 +110,33 @@ struct Filter {
     uint8_t flags = 0;         // Flag bits, 0 = any
     uint8_t status = 0;        // Status bits, 0 = any
     std::string text;          // part of the build name or of one of its skill names (case-insensitive)
+    uint8_t kinds = kKindBuild | kKindTeam | kKindHeroTeam;  // which entries are shown; a view, not a filter (Active() ignores it)
 
     [[nodiscard]] bool Active() const { return main_mask || second_mask || flags || status || !text.empty(); }
 };
 
 // Lowercase skill name for an ID (empty when unknown); lets the text filter find skills.
 using SkillNames = std::function<std::string_view(uint32_t)>;
+// Lowercase hero name for a hero ID; lets the text filter find hero teams by their heroes.
+using HeroNames = std::function<std::string_view(uint32_t)>;
 
 bool Matches(const Build& build, const Filter& filter, const SkillNames& skill_names = {});
+// Team builds have no tags: they match when no tag filter is set and the profession and text
+// filters match the name or at least one member.
+bool MatchesTeam(const TeamBuild& team, const Filter& filter, const SkillNames& skill_names = {});
+// Hero teams have no tags either; profession and text filters match the team name, the hero
+// names or the members' builds.
+bool MatchesHeroTeam(const HeroTeam& team, const Filter& filter, const SkillNames& skill_names = {}, const HeroNames& hero_names = {});
 // Builds matching the filter in this folder and everything below it.
-int CountMatches(const Folder& folder, const Filter& filter, const SkillNames& skill_names = {});
+int CountMatches(const Folder& folder, const Filter& filter, const SkillNames& skill_names = {}, const HeroNames& hero_names = {});
 int CountBuilds(const Folder& folder);
+
+// Chooses one hero per build (by its primary profession) for a hero team. A hero whose primary
+// profession equals the build's gets it first; builds left over take the next free hero.
+// `taken` heroes are never chosen, `candidates` is the preference order. 0 = no hero left.
+using HeroPrimary = std::function<int(uint32_t)>;
+std::vector<uint32_t> AssignHeroes(const std::vector<int>& primaries, const std::vector<uint32_t>& taken,
+                                   const std::vector<uint32_t>& candidates, const HeroPrimary& hero_primary);
 
 struct Result {
     bool ok = true;
@@ -121,6 +175,11 @@ public:
                    const std::optional<std::string>& hero_nickname = std::nullopt);
     Result RenameBuild(const std::filesystem::path& folder, const std::string& file, std::string_view new_name);
     Result MoveBuild(const std::filesystem::path& folder, const std::string& file, const std::filesystem::path& target_folder);
+    // Writes a team build. `old_file` empty = new file; otherwise that file is replaced (renamed when the name changed).
+    Result SaveTeam(const std::filesystem::path& folder, const std::string& old_file, const TeamBuild& team);
+    // Writes a hero team (like SaveTeam). Needs 1 to 7 members.
+    Result SaveHeroTeam(const std::filesystem::path& folder, const std::string& old_file, const HeroTeam& team);
+    // Deletes a build, team build or hero team file.
     Result DeleteBuild(const std::filesystem::path& folder, const std::string& file);
     // Moves a folder with everything in it below another folder (not into itself).
     Result MoveFolder(const std::filesystem::path& folder, const std::filesystem::path& target_folder);

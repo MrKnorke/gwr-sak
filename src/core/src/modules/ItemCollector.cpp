@@ -39,7 +39,6 @@ using Clock = std::chrono::steady_clock;
 
 struct ItemCollectorSettings {
     std::map<std::string, std::vector<ic::Entry>> characters;
-    bool only_pre_searing = true;  // record only while the character is in pre-Searing Ascalon
 };
 
 ic::Rarity RarityOf(const GW::Item* item)
@@ -100,7 +99,6 @@ public:
 
     void __cdecl DrawSettings() override
     {
-        if (ImGui::Checkbox(TR("Record only in pre-Searing Ascalon"), &settings_.only_pre_searing)) RequestSave();
         size_t items = 0;
         for (const auto& [name, list] : settings_.characters) items += list.size();
         ImGui::TextWrapped(TR("%zu characters, %zu kinds of items recorded."), settings_.characters.size(), items);
@@ -125,7 +123,7 @@ private:
         const std::string who = Me();
         GW::Bag** bags = GW::Items::GetBagArray();
         if (who.empty() || !bags) return;
-        if (settings_.only_pre_searing && !InPreSearing()) return;
+        if (!InPreSearing()) return;  // only ever record in pre-Searing Ascalon
         if (who != seen_for_) {
             seen_ids_.clear();
             seen_for_ = who;
@@ -144,7 +142,7 @@ private:
         };
         scan_bags(static_cast<size_t>(Bag::Backpack), static_cast<size_t>(Bag::Equipment_Pack));
         scan_bags(static_cast<size_t>(Bag::Equipped_Items), static_cast<size_t>(Bag::Equipped_Items));
-        if (GW::Items::CanAccessXunlaiChest()) scan_bags(static_cast<size_t>(Bag::Storage_1), static_cast<size_t>(Bag::Storage_14));
+        // Xunlai storage is account-wide (items from other characters / other regions), so it is not recorded.
         if (changed) RequestSave();
     }
 
@@ -189,20 +187,14 @@ private:
     void DrawContent()
     {
         const std::string me = Me();
-        if (selected_.empty() || !settings_.characters.contains(selected_)) selected_ = settings_.characters.contains(me) ? me : std::string();
-        if (selected_.empty() && !settings_.characters.empty()) selected_ = settings_.characters.begin()->first;
-        if (settings_.characters.empty()) {
-            ImGui::TextWrapped("%s", TR("Nothing recorded yet. Items are recorded while you play in pre-Searing Ascalon: everything in your bags, equipment and Xunlai storage."));
+        // Character specific: only the logged-in character's items are shown.
+        selected_ = me;
+        if (me.empty() || !settings_.characters.contains(me)) {
+            ImGui::TextWrapped("%s", TR("Nothing recorded yet. Items are recorded while you play in pre-Searing Ascalon: everything in your bags and equipment."));
             return;
         }
 
-        ImGui::SetNextItemWidth(180.0f * sdk::Scale());
-        if (ImGui::BeginCombo(TR("Character"), selected_.c_str())) {
-            for (const auto& [name, list] : settings_.characters) {
-                if (ImGui::Selectable(name.c_str(), name == selected_)) selected_ = name;
-            }
-            ImGui::EndCombo();
-        }
+        ImGui::TextUnformatted(selected_.c_str());
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputTextWithHint("##ic_filter", TR("Search"), &filter_);

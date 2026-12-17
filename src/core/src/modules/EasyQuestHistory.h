@@ -4,6 +4,9 @@
 #pragma once
 
 #include "HistoryMissionData.h"
+#include "QuestWikiData.h"
+#include "game/WikiCache.h"
+#include <gwr/ui/Widgets.h>
 #include "game/GameText.h"
 
 #include <gwr/I18n.h>
@@ -187,8 +190,17 @@ public:
                 const auto tt = static_cast<std::time_t>(it->time);
                 std::tm t{};
                 localtime_s(&t, &tt);
-                if (it->time == 0) ImGui::Text("%s %s", SourceLabel(it->source), TR("unknown"));
-                else ImGui::Text("%s %04d-%02d-%02d %02d:%02d", SourceLabel(it->source), t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+                const std::string when = it->time == 0 ? std::format("{} {}", SourceLabel(it->source), TR("unknown"))
+                                                       : std::format("{} {:04}-{:02}-{:02} {:02}:{:02}", SourceLabel(it->source), t.tm_year + 1900,
+                                                                     t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min);
+                const bool picked = has_selected_ && selected_.character == it->character && selected_.kind == it->kind &&
+                                    selected_.map_id == it->map_id && selected_.name == it->name;
+                ImGui::PushID(&*it);
+                if (ImGui::Selectable(when.c_str(), picked, ImGuiSelectableFlags_SpanAllColumns)) {
+                    selected_ = *it;
+                    has_selected_ = true;
+                }
+                ImGui::PopID();
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", TR("Imported: read in once from the character's progress.\nDiff sync: found on login, done on another PC or on mobile.\nCompleted on: finished while playing here."));
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(KindLabel(it->kind));
@@ -205,6 +217,68 @@ public:
             ImGui::EndTable();
         }
         return changed;
+    }
+
+    // The right column of the tab: what the wiki says about the clicked entry.
+    void DrawDetails()
+    {
+        if (!has_selected_) {
+            ImGui::TextDisabled("%s", TR("Click an entry to read its description here."));
+            return;
+        }
+        const auto& e = selected_;
+        std::string title = e.name;
+        if (title.empty()) title = game_text::MapName(e.map_id);
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ui::color::Accent), "%s", title.c_str());
+        ImGui::SameLine();
+        if (ImGui::SmallButton("x")) {
+            has_selected_ = false;
+            return;
+        }
+        ImGui::TextDisabled("%s - %s", KindLabel(e.kind), e.character.c_str());
+        const std::string page = WikiTitle(e);
+        if (page.empty()) {
+            ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki..."));
+            return;
+        }
+        const auto& lookup = wiki_cache::Shared().Get(page);
+        if (lookup.state == wiki_cache::State::Loading) {
+            ImGui::TextDisabled("%s", TR("Loading the walkthrough from the wiki..."));
+            return;
+        }
+        ImGui::PushTextWrapPos(0.0f);
+        if (lookup.state == wiki_cache::State::Failed || (lookup.page.walkthrough.empty() && lookup.page.infobox.empty() && lookup.page.notes.empty())) {
+            ImGui::TextDisabled("%s", lookup.state == wiki_cache::State::Failed ? TR("The walkthrough could not be loaded.")
+                                                                               : TR("The wiki page has no walkthrough."));
+            ImGui::PopTextWrapPos();
+            if (ui::WikiButton()) wiki_cache::Open(page);
+            return;
+        }
+        ImGui::Spacing();
+        for (const auto& [k, v] : lookup.page.infobox) ImGui::Text("%s: %s", k.c_str(), v.c_str());
+        const float indent = ImGui::GetStyle().IndentSpacing;
+        for (const auto& b : lookup.page.walkthrough) {
+            using Kind = wiki::TextBlock::Kind;
+            if (b.kind == Kind::Heading) {
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(b.level <= 3 ? ui::color::Accent : ui::color::TextSecondary), "%s", b.text.c_str());
+                continue;
+            }
+            const float x = indent * static_cast<float>(b.level + (b.kind == Kind::Bullet ? 1 : 0));
+            if (x > 0) ImGui::Indent(x);
+            if (b.kind == Kind::Bullet) {
+                ImGui::Bullet();
+                ImGui::SameLine();
+            }
+            ImGui::TextUnformatted(b.text.c_str());
+            if (x > 0) ImGui::Unindent(x);
+        }
+        for (const auto& n : lookup.page.notes) {
+            ImGui::Bullet();
+            ImGui::SameLine();
+            ImGui::TextUnformatted(n.c_str());
+        }
+        ImGui::PopTextWrapPos();
+        if (ui::WikiButton()) wiki_cache::Open(page);
     }
 
     void DrawSettings()
@@ -229,6 +303,28 @@ public:
     }
 
 private:
+    // English wiki page of an entry: missions, vanquishes and dungeons by their map, quests by their
+    // English name (the history stores the game language's name; the mission table maps German ones).
+    static std::string WikiTitle(const HistoryEntry& e)
+    {
+        if (e.kind != kQuest) return game_text::MapName(e.map_id, game_text::kEnglish);
+        std::string english = e.name;
+        for (const auto& row : Csv()) {
+            if (row.kind == "quest" && (row.de == e.name || row.en == e.name)) {
+                english = row.en;
+                break;
+            }
+        }
+        std::string lower = english;
+        std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        for (const auto& p : quest_wiki_data::kQuestPages) {
+            std::string n = p.name;
+            std::ranges::transform(n, n.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (n == lower) return p.page;
+        }
+        return english;
+    }
+
     // Polls after a login during which differences to the history count as import/sync rather than
     // as finished here: the world arrays can fill in over the first moments.
     static constexpr int kSyncPolls = 10;
@@ -520,6 +616,8 @@ private:
     std::map<uint32_t, QuestState> quests_;
     std::vector<uint32_t> done_;  // finished missions of the current character, last poll
     std::string character_;
+    HistoryEntry selected_;
+    bool has_selected_ = false;
     uint32_t phase_ = kImport;          // source for differences found now
     int sync_polls_ = 0;
     bool quests_pending_ = false;       // re-derive main quests from finished missions

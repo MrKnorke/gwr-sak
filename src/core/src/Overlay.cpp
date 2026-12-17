@@ -6,11 +6,14 @@
 #include <d3d9.h>
 #include <windowsx.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <imgui_impl_dx9.h>
 #include <imgui_impl_win32.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
+#include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
@@ -41,6 +44,9 @@ int ButtonIndex(UINT m)
     default: return -1;
     }
 }
+
+// Windows already begun this frame when BeginHidden() ran: they stay as they are.
+std::vector<ImGuiWindow*> g_begun_before;
 
 // Per button: ImGui took the last press, so the game never saw it and must not see its release either.
 bool g_swallowed_down[4] = {};
@@ -110,6 +116,38 @@ void OnDeviceReset()
 void ApplyScale(float scale)
 {
     if (g_ready) ui::ApplyStyle(scale, 0.92f);
+}
+
+void BeginHidden()
+{
+    const ImGuiContext& g = *GImGui;
+    g_begun_before.clear();
+    for (ImGuiWindow* w : g.Windows) {
+        if (w->LastFrameActive == g.FrameCount) g_begun_before.push_back(w);
+    }
+    // An empty clip rect: whatever lands on these lists is cut away by the renderer.
+    ImGui::GetBackgroundDrawList()->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
+    ImGui::GetForegroundDrawList()->PushClipRect(ImVec2(0, 0), ImVec2(0, 0));
+}
+
+void EndHidden()
+{
+    ImGui::GetForegroundDrawList()->PopClipRect();
+    ImGui::GetBackgroundDrawList()->PopClipRect();
+    const ImGuiContext& g = *GImGui;
+    bool hid_focused = false;
+    const ImGuiWindow* focused_root = g.NavWindow ? g.NavWindow->RootWindow : nullptr;
+    for (ImGuiWindow* w : g.Windows) {
+        // Hidden is set again by the window's next Begin; until then it keeps the window out of the draw
+        // data, out of hover tests (next frame's mouse) and out of modal blocking.
+        if (w->LastFrameActive == g.FrameCount && std::ranges::find(g_begun_before, w) == g_begun_before.end()) {
+            w->Hidden = true;
+            if (w == focused_root) hid_focused = true;
+        }
+    }
+    // Only a window hidden here loses focus. A window of another module can be Hidden on its own: a popup that
+    // just opened is hidden for its first frame while it measures itself, and FocusWindow(nullptr) would close it.
+    if (hid_focused) ImGui::FocusWindow(nullptr);
 }
 
 // Feeds a mouse message to ImGui without going through its Win32 backend. The backend calls

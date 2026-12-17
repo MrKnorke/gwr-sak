@@ -15,6 +15,8 @@
 //  - travel portals between areas, the route lines from the Mission Map and your own
 //    markers and lines from the Minimap,
 //  - outpost names, locked areas, your position, Ctrl+click a name to travel,
+//  - a map picker (Tyria, Cantha, Elona, ...) that makes the game's map show another continent, so
+//    any outpost there is one Ctrl+click away; the ship and Asura gate travel icons are hidden,
 //  - quest markers in colours of your choice, the hard mode switch while in an outpost,
 //  - a panel on the map to switch layers and search skills, bosses, items and areas,
 //  - markers of your own (Shift+click: a spot, an elite boss or a green item boss), listed in a
@@ -29,6 +31,9 @@
 #include "ModuleManager.h"
 #include "CollectorCard.h"
 #include "CollectorLogic.h"
+#include "EnemyLogic.h"
+#include "EnemySpawnsApi.h"
+#include "SkillTrainerApi.h"
 #include "GreenItemsData.h"
 #include "MinimapCustom.h"
 #include "PreSearingLogic.h"
@@ -36,6 +41,7 @@
 #include "TraderLogic.h"
 #include "WorldMapEliteData.h"
 #include "WorldMarkersApi.h"
+#include "game/EnemyArmor.h"
 #include "game/GameText.h"
 #include "game/GwDat.h"
 #include "game/Http.h"
@@ -78,6 +84,8 @@
 #include <GWCA/Utilities/Scanner.h>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <ctime>
 #include <atomic>
 #include <chrono>
@@ -274,83 +282,115 @@ struct CustomMarker {
     bool reached = false;   // easyQuest got you there
 };
 
+// Per-character view options of the world map (the panel and the settings page). Everything else in
+// WorldMapSettings is remembered data or an account-wide switch.
+#define GWR_WORLDMAP_OPTIONS(X) \
+    X(bool, show_outpost_names, true) \
+    X(bool, show_explorable_names, false) \
+    X(bool, highlight_locked, true) \
+    X(bool, show_player, true) \
+    X(bool, ctrl_click_travel, true) \
+    X(bool, show_quests, true) \
+    X(bool, show_elites, true) \
+    X(bool, hide_captured_elites, true) \
+    X(bool, only_locked_elites, false) \
+    X(bool, elite_wiki_details, true) \
+    X(bool, elite_skill_icons, true) \
+    X(bool, elite_profession_frame, true) \
+    X(bool, show_portals, true) \
+    X(bool, show_routes, true) \
+    X(float, route_thickness, 2.0f) \
+    X(bool, show_minimap_custom, true) \
+    X(uint32_t, elite_professions, 0x7FF) \
+    X(uint32_t, elite_campaigns, 0xF) \
+    X(uint32_t, locked_color, IM_COL32(255, 60, 60, 40)) \
+    X(bool, show_panel, true) \
+    X(bool, panel_open, true) \
+    X(bool, show_fog, true) \
+    X(bool, show_glitch_only, false) \
+    X(bool, show_uncoverable, false) \
+    X(bool, show_progress, true) \
+    X(bool, show_stand_squares, true) \
+    X(bool, show_stand_route, true) \
+    X(uint32_t, fog_color, IM_COL32(80, 255, 120, 80)) \
+    X(bool, show_greens, true) \
+    X(bool, greens_my_professions, false) \
+    X(bool, show_mission_paths, true) \
+    X(bool, show_area_paths, false) \
+    X(uint32_t, path_color, IM_COL32(255, 220, 120, 70)) \
+    X(uint32_t, area_path_color, IM_COL32(200, 200, 255, 45)) \
+    X(bool, show_quest_givers, true) \
+    X(bool, show_quest_route, true) \
+    X(bool, custom_quest_colors, false) \
+    X(uint32_t, active_quest_color, IM_COL32(255, 210, 60, 255)) \
+    X(uint32_t, other_quest_color, IM_COL32(255, 255, 255, 170)) \
+    X(bool, show_pre_givers, true) \
+    X(bool, show_pre_trainers, true) \
+    X(bool, show_pre_unfound, false) \
+    X(bool, show_pre_spawns, true) \
+    X(bool, show_traders, true) \
+    X(uint32_t, trader_kinds, 0x7FE) \
+    X(bool, show_collectors, true) \
+    X(bool, general_collectors, true) \
+    X(bool, armor_collectors, true) \
+    X(bool, show_chests, true) \
+    X(bool, show_markers, true) \
+    X(bool, markers_table, true)
+
+struct MapOptions {
+#define X(type, name, def) type name = def;
+    GWR_WORLDMAP_OPTIONS(X)
+#undef X
+};
+
 struct WorldMapSettings {
+    // The options of the character that is logged in (what the code reads). Kept per character in char_options.
+#define X(type, name, def) type name = def;
+    GWR_WORLDMAP_OPTIONS(X)
+#undef X
+    std::map<std::string, MapOptions> char_options;
+
+    [[nodiscard]] MapOptions Options() const
+    {
+        MapOptions o;
+#define X(type, name, def) o.name = name;
+        GWR_WORLDMAP_OPTIONS(X)
+#undef X
+        return o;
+    }
+    void SetOptions(const MapOptions& o)
+    {
+#define X(type, name, def) name = o.name;
+        GWR_WORLDMAP_OPTIONS(X)
+#undef X
+    }
+
     bool reveal_all = true;
     bool realm_of_torment_map = true;  // redrawn Realm of Torment world map (texture mod, built in)
-    bool show_outpost_names = true;
-    bool show_explorable_names = false;
-    bool highlight_locked = true;
-    bool show_player = true;
-    bool ctrl_click_travel = true;
-    bool show_quests = true;
-    bool show_elites = true;
-    bool hide_captured_elites = true;
-    bool only_locked_elites = false;  // only elites not yet unlocked on the account
-    bool elite_wiki_details = true;
-    bool elite_skill_icons = true;
-    bool elite_profession_frame = true;
-    bool show_portals = true;
-    bool show_routes = true;
-    float route_thickness = 2.0f;
-    bool show_minimap_custom = true;
-    uint32_t elite_professions = 0x7FF;  // bit per profession 0..10
-    uint32_t elite_campaigns = 0xF;      // Core, Prophecies, Factions, Nightfall
-    uint32_t locked_color = IM_COL32(255, 60, 60, 40);
+    bool hide_travel_icons = true;     // no ship and Asura gate icons on the game's world map
     std::vector<KnownMap> known_maps;
 
     // Panel on the world map.
-    bool show_panel = true;
-    bool panel_open = true;
     // Exploration.
-    bool show_fog = true;
-    bool show_glitch_only = false;
-    bool show_uncoverable = false;
-    bool show_progress = true;
-    bool show_stand_squares = true;
-    bool show_stand_route = true;
-    uint32_t fog_color = IM_COL32(80, 255, 120, 80);
     // Green items.
-    bool show_greens = true;
-    bool greens_my_professions = false;
     // Walkable ground from Gw.dat.
-    bool show_mission_paths = true;
-    bool show_area_paths = false;
-    uint32_t path_color = IM_COL32(255, 220, 120, 70);
-    uint32_t area_path_color = IM_COL32(200, 200, 255, 45);
     // Quests.
-    bool show_quest_givers = true;
-    bool show_quest_route = true;
-    bool custom_quest_colors = false;
-    uint32_t active_quest_color = IM_COL32(255, 210, 60, 255);
-    uint32_t other_quest_color = IM_COL32(255, 255, 255, 170);
     std::vector<RecordedGiver> quest_givers;
     // Pre-Searing quest givers (all of them, from the wiki's list), a figure on the map.
-    bool show_pre_givers = true;
-    bool show_pre_trainers = true;
-    bool show_pre_unfound = false;  // also the ones not seen yet, fanned out in the middle of their area
     std::vector<RecordedBoss> pre_givers;           // where each was seen (English name, area; account-wide)
     std::vector<RecordedQuestDone> pre_quests_done;  // per character
-    bool show_pre_spawns = true;
     std::vector<RecordedSpawn> pre_spawns;  // enemy spawns seen in pre-Searing (account-wide)
     std::vector<RecordedObjective> quest_objectives;
     std::vector<RecordedBoss> bosses;
     // Traders.
-    bool show_traders = true;
-    uint32_t trader_kinds = 0x7FE;  // bit per traders::Kind
     bool trader_prices = true;      // Kamadan trader prices in the right-click menu
     std::vector<RecordedTrader> traders;
     // Collectors.
-    bool show_collectors = true;
-    bool general_collectors = true;
-    bool armor_collectors = true;
     std::vector<RecordedBoss> collectors;  // where a collector was seen, by its English (wiki) name
     // Monthly treasure chests.
-    bool show_chests = true;
     std::vector<RecordedChestSpot> chest_spots;
     std::vector<RecordedChestOpen> chest_opens;
     // Your markers.
-    bool show_markers = true;
-    bool markers_table = true;  // the table in the panel is open
     uint32_t next_marker_id = 1;
     std::vector<CustomMarker> markers;
 };
@@ -367,6 +407,31 @@ bool IsTravelPortal(const GW::MapProp* prop)
     default: return false;
     }
 }
+
+// The maps the world map picker offers, in the game's continent numbers.
+struct ContinentChoice {
+    GW::Continent continent;
+    const char* name;
+};
+constexpr ContinentChoice kContinents[] = {
+    {GW::Continent::Kryta, "Tyria"},
+    {GW::Continent::Cantha, "Cantha"},
+    {GW::Continent::Elona, "Elona"},
+    {GW::Continent::RealmOfTorment, "Realm of Torment"},
+    {GW::Continent::BattleIsles, "Battle Isles"},
+};
+
+// The travel icons of the game's world map are entries of its map table (region type "dev region")
+// that only carry a picture and a position (Gw.exe build of 2026-11-06):
+//  - ships to the other continents' ports and Embark Beach (flag 0x10000: shown while the account has
+//    another port to sail to),
+//  - Asura gates to the Eye of the North (flag 0x8000000: shown like the map in mission_maps_to).
+// The game's icon builder (GmMapWorld.cpp) skips a map with flag 0x20 ("not on the world map"),
+// judged on mission_maps_to for 0x8000000 maps, so the gates lose that flag too.
+constexpr uint32_t kShipIcons[] = {315, 316, 317, 498};
+constexpr uint32_t kAsuraGateIcons[] = {756, 757, 758};
+constexpr uint32_t kNotOnWorldMap = 0x20;
+constexpr uint32_t kIconOfOtherMap = 0x8000000;
 
 // One marker per portal: both sides of a connection are drawn once.
 struct PortalMarker {
@@ -625,6 +690,8 @@ public:
         if (!outposts_patch_.IsValid() || !carto_patch_.IsValid()) {
             sdk::Log(sdk::LogLevel::Warn, id_, "world map reveal patches not found for this game version");
         }
+        FindContinentPatch();
+        PrepareTravelIconPatches();
         GW::UI::RegisterUIMessageCallback(&chest_entry_, GW::UI::UIMessage::kSendWorldAction, [this](GW::HookStatus*, GW::UI::UIMessage, void* wparam, void*) {
             const auto* p = static_cast<const GW::UI::UIPacket::kSendWorldAction*>(wparam);
             if (p && p->action_id == GW::WorldActionId::InteractGadget) OnInteract(p->agent_id);
@@ -633,6 +700,7 @@ public:
         g_world_map = this;
         ApplyReveal();
         ApplyRealmMap();
+        ApplyTravelIcons();
     }
 
     void __cdecl Terminate() override
@@ -644,6 +712,14 @@ public:
         if (stand_search_.valid()) stand_search_.wait();
         outposts_patch_.Reset();
         carto_patch_.Reset();
+        const bool shown_other = view_continent_ >= 0 || travel_icons_hidden_;
+        continent_patch_.Reset();
+        view_continent_ = -1;
+        for (auto& p : foreign_fog_patches_) p.Reset();
+        foreign_fog_off_ = false;
+        for (auto& p : travel_icon_patches_) p.Reset();
+        travel_icons_hidden_ = false;
+        if (shown_other && !revealed_) Redraw();
         map_texmod::Shutdown();
         realm_map_applied_ = false;
         if (revealed_) Redraw();
@@ -651,12 +727,34 @@ public:
         revealed_ = false;
     }
 
+    void __cdecl SaveSettings(sdk::SettingsWriter write, void* context) override
+    {
+        if (!options_owner_.empty()) settings_.char_options[options_owner_] = settings_.Options();
+        ModuleBase::SaveSettings(write, context);
+    }
+
+    // The options belong to a character: keep the ones of the character just left, load the new one's. A
+    // character without saved options starts from what is set now (the former shared options).
+    void SwitchOptionsTo(const std::string& character)
+    {
+        if (character == options_owner_) return;
+        if (!options_owner_.empty()) settings_.char_options[options_owner_] = settings_.Options();
+        options_owner_ = character;
+        const auto it = settings_.char_options.find(character);
+        if (it != settings_.char_options.end()) settings_.SetOptions(it->second);
+        else settings_.char_options[character] = settings_.Options();
+        RequestSave();
+    }
+
     void OnSettingsLoaded() override
     {
+        if (enemy_list::Collapse(settings_.pre_spawns, [](const std::string& n) { return SpawnKind(n); }) > 0) RequestSave();  // marks of old versions: one per foe name
+        options_owner_.clear();  // the loaded options are the ones of whoever was logged in last: re-attach on the next snapshot
         portals_dirty_ = true;
         if (initialized_) {
             ApplyReveal();
             ApplyRealmMap();
+            ApplyTravelIcons();
         }
     }
 
@@ -704,6 +802,9 @@ public:
         const bool marker_click = std::exchange(marker_click_, false);
         TakeRecordedMap();
         TakeSnapshot();
+        // A map picked in the panel is for this stay: after travelling, M shows where you are again.
+        if (view_continent_ >= 0 && static_cast<uint32_t>(GW::Map::GetMapID()) != view_map_) ShowContinent(-1, false);
+        if (foreign_fog_off_ && view_continent_ < 0 && !GW::UI::GetIsWorldMapShowing()) SetForeignFogOff(false);
         if (!*visible || !GW::UI::GetIsWorldMapShowing()) return;
         ctx_ = GW::Map::GetWorldMapContext();
         if (!ctx_) return;
@@ -826,6 +927,12 @@ public:
             ApplyRealmMap();
             c = true;
         }
+        if (ui::CheckboxHelp(TR("Hide the ship and Asura gate icons"), &s.hide_travel_icons,
+                             TR("Removes the ship (travel to another continent) and the Asura gate (travel to the Eye of the North) from "
+                             "the game's world map. Pick another continent in the panel on the world map instead and Ctrl+click an outpost there."))) {
+            ApplyTravelIcons();
+            c = true;
+        }
         HardModeCheckbox();
 
         ImGui::SeparatorText(TR("Exploration (cartography)"));
@@ -886,8 +993,8 @@ public:
         c |= ui::CheckboxHelp(TR("Pre-Searing skill trainers"), &s.show_pre_trainers,
                               TR("A disc with the profession's letters at each skill trainer of pre-Searing Ascalon; a white ring means the trainer also teaches your secondary profession. Hover for the skills."));
         c |= ui::CheckboxHelp(TR("Pre-Searing enemy spawns"), &s.show_pre_spawns,
-                              TR("A dot for every spot where an enemy of pre-Searing Ascalon was seen to spawn, one colour per kind of enemy. "
-                                 "The spots fill in while you play through an area; hover a dot for the name and level."));
+                              TR("A dot where a kind of enemy of pre-Searing Ascalon was seen to spawn (one per kind, e.g. Charr, not per variant, and one per radar radius), one colour per kind. "
+                                 "The spots fill in while you play through an area; hover a dot for the name and level. The Enemies window lists them per area."));
         ImGui::TextDisabled(TR("Seen: %zu enemy spawns in pre-Searing."), s.pre_spawns.size());
         if (ImGui::SmallButton(TR("Forget enemy spawns"))) {
             s.pre_spawns.clear();
@@ -1061,6 +1168,156 @@ private:
         Redraw();
     }
 
+    // --- Map picker: which continent the game's world map shows ------------------------------------
+    //
+    // The game opens its world map (frame 0x95) with the continent of the map you are on
+    // (GmMapWindow, Gw.exe 0x4EB78A: GetMapInfo(current map)->continent is pushed as the create
+    // parameter, and the frame keeps it in WorldMapContext::continent). The patch turns that read
+    // ("mov eax,[eax+4]; push eax") into "push <continent>; nop; nop"; reopening the map applies it.
+
+    void FindContinentPatch()
+    {
+        // call GetCurrentMapId; push eax; call GetMapInfo; push 0; mov eax,[eax+4]; push eax; push <proc>; push 95h; push 0A0h
+        constexpr char kPattern[] = "\x50\xE8\x00\x00\x00\x00\x6A\x00\x8B\x40\x04\x50\x68\x00\x00\x00\x00\x68\x95\x00\x00\x00\x68\xA0\x00\x00\x00";
+        const uintptr_t a = GW::Scanner::Find(kPattern, "xx????xxxxxxx????xxxxxxxxxx", 8);
+        if (a && std::memcmp(reinterpret_cast<const void*>(a), "\x8B\x40\x04\x50", 4) == 0) continent_patch_addr_ = a;
+        else sdk::Log(sdk::LogLevel::Warn, id_, "world map continent patch not found for this game version");
+
+        // The explored squares the game keeps (WorldContext 0x5A4/0x5B4) are those of the continent
+        // you are on, but the map view applies them to whatever continent it shows. On another
+        // continent the grid differs: GmMapView.cpp asserts "worldMapDims.x == mapDims.x *
+        // DXT_BLOCK_SIZE" when it darkens the tiles (crash on the Battle Isles), and GmMapWindow.cpp
+        // asserts "blockPos < mapDims" when it asks whether a spot is explored. While another
+        // continent is shown these three answer "all explored" instead (Gw.exe build 2026-11-06):
+        //  - 0x551DC0 darkens the map tiles of unexplored squares (thiscall, 16-byte rect): ret 10h,
+        //  - 0x545F60 is a spot explored (cdecl): mov eax,1; ret,
+        //  - 0x54FD70 which of the 3x3 squares around one are explored, for the fog edge (cdecl): 0x1FF.
+        struct FogPatch {
+            const char* pattern;
+            const char* mask;
+            const char* bytes;
+            size_t size;
+        };
+        constexpr FogPatch kFog[] = {
+            {"\x55\x8B\xEC\x81\xEC\x90\x00\x00\x00\x53\x8B\xD9\x56\x89\x5D\xE4\xE8\x00\x00\x00\x00\x8B\x4B\x08\x8B\x73\x0C\x0F\xAF\x73\x10",
+             "xxxxxxxxxxxxxxxxx????xxxxxxxxxx", "\xC2\x10\x00", 3},
+            {"\x55\x8B\xEC\x51\x57\xE8\x00\x00\x00\x00\x8B\xF8\x83\x3F\x00\x75\x0A\xB8\x01\x00\x00\x00\x5F\x8B\xE5\x5D\xC3",
+             "xxxxxx????xxxxxxxxxxxxxxxxx", "\xB8\x01\x00\x00\x00\xC3", 6},
+            {"\x55\x8B\xEC\x8B\x55\x08\x83\xEC\x10\x83\x7A\x08\x00\x75\x06\x33\xC0\x8B\xE5\x5D\xC3\x8B\x45\x0C\x53\x8B\x5D\x14\x56\x8B\x30\x4B",
+             "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "\xB8\xFF\x01\x00\x00\xC3", 6},
+        };
+        static_assert(std::size(kFog) == std::tuple_size_v<decltype(foreign_fog_patches_)>);
+        bool all = true;
+        for (size_t i = 0; i < std::size(kFog); ++i) {
+            const uintptr_t at = GW::Scanner::Find(kFog[i].pattern, kFog[i].mask, 0);
+            if (at) foreign_fog_patches_[i].SetPatch(at, kFog[i].bytes, kFog[i].size);
+            else all = false;
+        }
+        if (!all) {
+            // Without them another continent can crash the game: offer no picker.
+            for (auto& p : foreign_fog_patches_) p.Reset();
+            continent_patch_addr_ = 0;
+            sdk::Log(sdk::LogLevel::Warn, id_, "world map fog patches not found for this game version, map picker off");
+        }
+    }
+
+    void SetForeignFogOff(bool off)
+    {
+        if (off == foreign_fog_off_) return;
+        for (auto& p : foreign_fog_patches_) p.TogglePatch(off);
+        foreign_fog_off_ = off;
+    }
+
+    // c: a GW::Continent, or -1 for the continent you are on.
+    // redraw = false (after a map change): a map still open on another continent keeps its fog
+    // patches until it is closed (Draw).
+    void ShowContinent(int c, bool redraw = true)
+    {
+        if (c == view_continent_) return;
+        continent_patch_.Reset();
+        view_continent_ = -1;
+        if (c >= 0 && continent_patch_addr_) {
+            const char bytes[4] = {'\x6A', static_cast<char>(c), '\x90', '\x90'};
+            continent_patch_.SetPatch(continent_patch_addr_, bytes, sizeof(bytes));
+            if (continent_patch_.TogglePatch(true) || continent_patch_.GetIsActive()) {
+                view_continent_ = c;
+                view_map_ = static_cast<uint32_t>(GW::Map::GetMapID());
+                SetForeignFogOff(true);  // before the map is rebuilt
+            }
+        }
+        if (!redraw) return;
+        // Back home: the fog returns right before the game thread rebuilds the map, not while the
+        // other continent's map is still open.
+        if (view_continent_ < 0 && foreign_fog_off_) {
+            GW::GameThread::Enqueue([this] {
+                if (view_continent_ < 0) SetForeignFogOff(false);
+            });
+        }
+        Redraw();
+    }
+
+    [[nodiscard]] bool CanPickContinent() const
+    {
+        if (!continent_patch_addr_) return false;
+        const auto* here = GW::Map::GetMapInfo();
+        return here && here->region != GW::Region_Presearing;  // pre-Searing has a world map of its own
+    }
+
+    void DrawContinentPicker()
+    {
+        if (!CanPickContinent()) return;
+        const auto* here = GW::Map::GetMapInfo();
+        const int home = here ? static_cast<int>(here->continent) : -1;
+        const char* shown = nullptr;
+        for (const auto& k : kContinents) {
+            if (static_cast<int>(k.continent) == continent_) shown = TR(k.name);
+        }
+        ImGui::SetNextItemWidth(170.0f);
+        if (ImGui::BeginCombo(TR("Map##wm_continent"), shown ? shown : "?")) {
+            for (const auto& k : kContinents) {
+                const int c = static_cast<int>(k.continent);
+                const std::string label = c == home ? TRF("{} (you are here)", TR(k.name)) : std::string(TR(k.name));
+                if (ImGui::Selectable(label.c_str(), c == continent_) && c != continent_) ShowContinent(c == home ? -1 : c);
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s", TR("Shows the world map of another continent. Ctrl+click an outpost name there to travel to it, "
+                                       "no ship needed. After the next map change M shows where you are again."));
+        }
+    }
+
+    // Ship and Asura gate icons: the game skips a map flagged 0x20 when it builds the icons.
+    void PrepareTravelIconPatches()
+    {
+        size_t i = 0;
+        const auto prepare = [&](uint32_t map_id, bool gate) {
+            auto* info = GW::Map::GetMapInfo(static_cast<MapID>(map_id));
+            auto& patch = travel_icon_patches_[i++];
+            // Only what this was written against: a picture-only entry, still shown on the world map.
+            if (!info || info->type != GW::RegionType::DevRegion || (info->flags & kNotOnWorldMap)) {
+                sdk::Log(sdk::LogLevel::Warn, id_, "world map travel icon {} not as expected, left alone", map_id);
+                return;
+            }
+            uint32_t flags = info->flags | kNotOnWorldMap;
+            if (gate) flags &= ~kIconOfOtherMap;
+            patch.SetPatch(reinterpret_cast<uintptr_t>(&info->flags), reinterpret_cast<const char*>(&flags), sizeof(flags));
+        };
+        for (const uint32_t m : kShipIcons) prepare(m, false);
+        for (const uint32_t m : kAsuraGateIcons) prepare(m, true);
+    }
+
+    void ApplyTravelIcons()
+    {
+        const bool want = settings_.hide_travel_icons;
+        if (want == travel_icons_hidden_) return;
+        for (auto& p : travel_icon_patches_) {
+            if (p.IsValid()) p.TogglePatch(want);
+        }
+        travel_icons_hidden_ = want;
+        Redraw();
+    }
+
     // The world map caches what it shows; closing and reopening it picks up the patch.
     static void Redraw()
     {
@@ -1219,6 +1476,7 @@ private:
         character_ = s.character;
         if (carto_changed) ++serial_;
         if (character_.empty()) return;
+        SwitchOptionsTo(character_);
 
         bool changed = false;
         // Quest givers: "!" NPCs are remembered, the same NPC seen without one is forgotten.
@@ -1770,16 +2028,6 @@ private:
                 for (const auto& p : route.points) pts.push_back(ToScreen(GameToWorld(origin, p.x, p.y)));
                 mg::DashedPolyline(d, pts, kQuestRouteColor, 2.5f);
             }
-            // easyQuest's next stop lies on another map: a straight line from you towards it.
-            const auto* guide = quest_route::CurrentGuide();
-            const auto* me = GW::Agents::GetControlledCharacter();
-            if (guide && guide->has_world && me && std::isfinite(me->pos.x) && std::isfinite(me->pos.y)) {
-                ImVec2 from;
-                if (mg::GamePosToWorldMap(me->pos.x, me->pos.y, &from)) {
-                    const std::vector<ImVec2> pts{ToScreen(from.x, from.y), ToScreen(guide->wx, guide->wy)};
-                    mg::DashedPolyline(d, pts, kQuestRouteColor, 2.5f);
-                }
-            }
         }
 
         for (GW::Quest& q : *log) {
@@ -2098,25 +2346,30 @@ private:
         return changed;
     }
 
-    // Enemies near you: the place each was first seen is its spawn. One spot per kind within kSpawnMerge.
+    // The kind of foe a name stands for: its creature type ("Charr" for every Charr variant).
+    static std::string SpawnKind(const std::string& english)
+    {
+        const auto* e = enemy_armor::Embedded().Find(english);
+        return enemy_list::FamilyOf(english, e ? std::string_view(e->type) : std::string_view());
+    }
+
+    // Enemies near you: the place each was first seen is its spawn. One mark per kind of foe (not per
+    // variant) within one radar radius.
     bool RecordPreSpawns(const Snapshot& s)
     {
         if (s.map_id != pre_spawn_map_) {
             pre_spawn_map_ = s.map_id;
             pre_spawn_seen_.clear();
         }
-        constexpr float kSpawnMerge = 700.0f;
         constexpr size_t kMaxSpawns = 4000;
         bool changed = false;
         for (const auto& e : s.pre_enemies) {
             if (!pre_spawn_seen_.insert(e.agent_id).second) continue;  // moved since: not its spawn any more
             const auto& name = game_text::AgentName(e.agent_id, game_text::kEnglish);
-            if (name.empty() || settings_.pre_spawns.size() >= kMaxSpawns) continue;
-            const bool known = std::ranges::any_of(settings_.pre_spawns, [&](const RecordedSpawn& r) {
-                return r.map_id == s.map_id && r.name == name && std::hypot(r.x - e.x, r.y - e.y) < kSpawnMerge;
-            });
-            if (known) continue;
-            settings_.pre_spawns.push_back({name, s.map_id, e.x, e.y, e.level});
+            if (name.empty() || name == " " || settings_.pre_spawns.size() >= kMaxSpawns) continue;
+            const std::string kind = SpawnKind(name);
+            if (enemy_list::HasMarkNear(settings_.pre_spawns, s.map_id, kind, e.x, e.y)) continue;
+            settings_.pre_spawns.push_back({kind, s.map_id, e.x, e.y, e.level});
             changed = true;
         }
         return changed;
@@ -3221,6 +3474,9 @@ private:
 
 public:
     // For easyQuest (world_markers).
+    [[nodiscard]] const std::vector<RecordedSpawn>& PreSpawns() const { return settings_.pre_spawns; }
+    [[nodiscard]] const std::vector<RecordedTrader>& Traders() const { return settings_.traders; }
+
     [[nodiscard]] std::vector<world_markers::Marker> OpenMarkers() const
     {
         std::vector<world_markers::Marker> out;
@@ -3662,6 +3918,7 @@ private:
                 ImGui::SameLine();
                 ImGui::TextColored(Vec4(ui::color::TextSecondary), TR("explored %.1f%%"), continent_progress_.Fraction() * 100.0f);
             }
+            DrawContinentPicker();
             if (s.panel_open) c |= DrawPanelBody();
             panel_min_ = ImGui::GetWindowPos();
             panel_max_ = ImVec2(panel_min_.x + ImGui::GetWindowSize().x, panel_min_.y + ImGui::GetWindowSize().y);
@@ -3834,6 +4091,7 @@ private:
     uint32_t here_map_ = 0;
     bool here_explorable_ = false;
     std::string character_;
+    std::string options_owner_;  // the character whose options are in settings_ right now
 
     // Exploration caches.
     uint64_t fog_serial_ = ~0ull;
@@ -3863,6 +4121,14 @@ private:
 
     GW::MemoryPatcher outposts_patch_;
     GW::MemoryPatcher carto_patch_;
+    GW::MemoryPatcher continent_patch_;
+    uintptr_t continent_patch_addr_ = 0;
+    std::array<GW::MemoryPatcher, 3> foreign_fog_patches_;  // see FindContinentPatch
+    bool foreign_fog_off_ = false;
+    int view_continent_ = -1;  // continent picked in the panel, -1 while the map shows where you are
+    uint32_t view_map_ = 0;    // the map you were on when it was picked
+    std::array<GW::MemoryPatcher, std::size(kShipIcons) + std::size(kAsuraGateIcons)> travel_icon_patches_;
+    bool travel_icons_hidden_ = false;
     bool initialized_ = false;
     bool revealed_ = false;
     bool realm_map_applied_ = false;  // the texture mod state last applied (false while it is off)
@@ -3888,6 +4154,32 @@ private:
 sdk::IModule* CreateWorldMap()
 {
     return new WorldMap();
+}
+
+namespace enemy_spawns {
+
+std::vector<Spot> Seen()
+{
+    std::vector<Spot> out;
+    if (!g_world_map) return out;
+    for (const auto& sp : g_world_map->PreSpawns()) out.push_back({sp.name, sp.map_id, sp.level});
+    return out;
+}
+
+}
+
+namespace skill_trainers {
+
+std::vector<Trainer> Seen()
+{
+    std::vector<Trainer> out;
+    if (!g_world_map) return out;
+    for (const auto& t : g_world_map->Traders()) {
+        if (t.kind == static_cast<uint32_t>(traders::Kind::SkillTrainer)) out.push_back({t.map_id, t.name});
+    }
+    return out;
+}
+
 }
 
 namespace world_markers {
